@@ -129,11 +129,7 @@ export function calculateCopperPipePrice(params, sizeKey) {
   return roundCurrency(price);
 }
 
-/**
- * Calcula el costo del Metro de Caño Armado por Capacidad (Hoja1!Q17:X22).
- * Fórmula Hoja1: (Caño Líq + Caño Gas + Aisl Líq + Aisl Gas + Manguera + Cable + Cinta c/adh/10 + Cinta s/adh/5) * (1 + wasteFactor) * pipeMarginGM
- */
-export function calculateArmoredPipePrice(params, capacityKey) {
+function computeArmoredPipeCostRaw(params, capacityKey) {
   const p = params || DEFAULT_PRICING_PARAMETERS;
   const tapeCost = (p.tapesReld.whiteWithAdhesive / 10) + (p.tapesReld.whiteWithoutAdhesive / 5);
   let liquidPipe = 0;
@@ -197,8 +193,24 @@ export function calculateArmoredPipePrice(params, capacityKey) {
   }
 
   const baseCombo = liquidPipe + gasPipe + liquidIns + gasIns + hose + cable + tapeCost;
-  const finalPrice = baseCombo * (1 + p.wasteFactor) * p.pipeMarginGM;
-  return roundCurrency(finalPrice);
+  return baseCombo * (1 + p.wasteFactor);
+}
+
+/**
+ * Calcula el costo interno del Metro de Caño Armado por Capacidad (sin margen GM).
+ */
+export function calculateArmoredPipeCost(params, capacityKey) {
+  return roundCurrency(computeArmoredPipeCostRaw(params, capacityKey));
+}
+
+/**
+ * Calcula el precio de venta del Metro de Caño Armado por Capacidad (Hoja1!Q17:X22).
+ * Fórmula Hoja1: (Caño Líq + Caño Gas + Aisl Líq + Aisl Gas + Manguera + Cable + Cinta c/adh/10 + Cinta s/adh/5) * (1 + wasteFactor) * pipeMarginGM
+ */
+export function calculateArmoredPipePrice(params, capacityKey) {
+  const p = params || DEFAULT_PRICING_PARAMETERS;
+  const rawCost = computeArmoredPipeCostRaw(p, capacityKey);
+  return roundCurrency(rawCost * p.pipeMarginGM);
 }
 
 /**
@@ -321,13 +333,14 @@ export const INSTALLATION_COMBOS_BY_CAPACITY = buildCombosByCapacity(DEFAULT_PRI
  */
 export function buildMaterialsCatalog(params = DEFAULT_PRICING_PARAMETERS) {
   const p = params || DEFAULT_PRICING_PARAMETERS;
-  return [
+  const items = [
     // --- COMBOS POR FRIGORÍAS ---
     {
       id: 'mat-combo-3000',
       name: 'Cañería Instalación Completa 3.000 FG (1/2" - 1/4")',
       category: CATALOG_CATEGORIES.COMBOS,
       unit: 'metro',
+      costPrice: calculateArmoredPipeCost(p, '3000'),
       netPrice: calculateArmoredPipePrice(p, '3000'),
       keywords: ['3000', '3.000', 'cañeria 3000', 'caño 3000', '1/2 1/4'],
     },
@@ -336,6 +349,7 @@ export function buildMaterialsCatalog(params = DEFAULT_PRICING_PARAMETERS) {
       name: 'Cañería Instalación Completa 4.500 FG (1/2" - 1/4")',
       category: CATALOG_CATEGORIES.COMBOS,
       unit: 'metro',
+      costPrice: calculateArmoredPipeCost(p, '4500'),
       netPrice: calculateArmoredPipePrice(p, '4500'),
       keywords: ['4500', '4.500', 'cañeria 4500', 'caño 4500'],
     },
@@ -344,6 +358,7 @@ export function buildMaterialsCatalog(params = DEFAULT_PRICING_PARAMETERS) {
       name: 'Cañería Instalación Completa 5.500 FG (5/8" - 1/4")',
       category: CATALOG_CATEGORIES.COMBOS,
       unit: 'metro',
+      costPrice: calculateArmoredPipeCost(p, '5500'),
       netPrice: calculateArmoredPipePrice(p, '5500'),
       keywords: ['5500', '5.500', 'cañeria 5500', 'caño 5500', '5/8 1/4'],
     },
@@ -352,6 +367,7 @@ export function buildMaterialsCatalog(params = DEFAULT_PRICING_PARAMETERS) {
       name: 'Cañería Instalación Completa 6.000 FG (5/8" - 1/4")',
       category: CATALOG_CATEGORIES.COMBOS,
       unit: 'metro',
+      costPrice: calculateArmoredPipeCost(p, '6000'),
       netPrice: calculateArmoredPipePrice(p, '6000'),
       keywords: ['6000', '6.000', 'cañeria 6000', 'caño 6000'],
     },
@@ -360,6 +376,7 @@ export function buildMaterialsCatalog(params = DEFAULT_PRICING_PARAMETERS) {
       name: 'Cañería Instalación Completa 8.000 FG (5/8" - 1/8")',
       category: CATALOG_CATEGORIES.COMBOS,
       unit: 'metro',
+      costPrice: calculateArmoredPipeCost(p, '8000'),
       netPrice: calculateArmoredPipePrice(p, '8000'),
       keywords: ['8000', '8.000', 'cañeria 8000', 'caño 8000'],
     },
@@ -368,6 +385,7 @@ export function buildMaterialsCatalog(params = DEFAULT_PRICING_PARAMETERS) {
       name: 'Cañería Instalación Completa 12.000 a 18.000 FG (3/8" - 3/4")',
       category: CATALOG_CATEGORIES.COMBOS,
       unit: 'metro',
+      costPrice: calculateArmoredPipeCost(p, '12000_18000'),
       netPrice: calculateArmoredPipePrice(p, '12000_18000'),
       keywords: ['12000', '18000', '12.000', '18.000', 'cañeria 12000', 'cañeria 18000', '3/8 3/4'],
     },
@@ -426,19 +444,25 @@ export function buildMaterialsCatalog(params = DEFAULT_PRICING_PARAMETERS) {
     { id: 'pat-pis-5tr', name: 'Pata Piso 5 TR Reforzada', category: CATALOG_CATEGORIES.BRACKETS_FIXINGS, unit: 'unidad', netPrice: p.bracketsAndFixings.floorLeg5TR || 0, keywords: ['pata piso 5 tr', 'pata piso 5tr', '5 tr'] },
 
     // --- MANO DE OBRA INSTALACIÓN / DESINSTALACIÓN ---
-    { id: 'mo-ins-3000', name: 'Mano de Obra Instalación 3.000 FG', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', netPrice: calculateLaborPrice(p, '3000'), keywords: ['instalacion 3000', 'instalación 3000', 'mo 3000'] },
-    { id: 'mo-des-3000', name: 'Desinstalación 3.000 FG (50% M.O.)', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', netPrice: calculateUninstallationPrice(p, '3000'), keywords: ['desinstalacion 3000', 'desinstalación 3000'] },
-    { id: 'mo-ins-4500', name: 'Mano de Obra Instalación 4.500 FG', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', netPrice: calculateLaborPrice(p, '4500'), keywords: ['instalacion 4500', 'instalación 4500', 'mo 4500'] },
-    { id: 'mo-des-4500', name: 'Desinstalación 4.500 FG (50% M.O.)', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', netPrice: calculateUninstallationPrice(p, '4500'), keywords: ['desinstalacion 4500', 'desinstalación 4500'] },
-    { id: 'mo-ins-5500', name: 'Mano de Obra Instalación 5.500 FG', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', netPrice: calculateLaborPrice(p, '5500'), keywords: ['instalacion 5500', 'instalación 5500', 'mo 5500'] },
-    { id: 'mo-des-5500', name: 'Desinstalación 5.500 FG (50% M.O.)', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', netPrice: calculateUninstallationPrice(p, '5500'), keywords: ['desinstalacion 5500', 'desinstalación 5500'] },
-    { id: 'mo-ins-6000', name: 'Mano de Obra Instalación 6.000 FG', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', netPrice: calculateLaborPrice(p, '6000'), keywords: ['instalacion 6000', 'instalación 6000', 'mo 6000'] },
-    { id: 'mo-des-6000', name: 'Desinstalación 6.000 FG (50% M.O.)', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', netPrice: calculateUninstallationPrice(p, '6000'), keywords: ['desinstalacion 6000', 'desinstalación 6000'] },
-    { id: 'mo-ins-8000', name: 'Mano de Obra Instalación 8.000 FG', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', netPrice: calculateLaborPrice(p, '8000'), keywords: ['instalacion 8000', 'instalación 8000', 'mo 8000'] },
-    { id: 'mo-des-8000', name: 'Desinstalación 8.000 FG (50% M.O.)', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', netPrice: calculateUninstallationPrice(p, '8000'), keywords: ['desinstalacion 8000', 'desinstalación 8000'] },
-    { id: 'mo-ins-12000', name: 'Mano de Obra Instalación 12.000 a 18.000 FG', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', netPrice: calculateLaborPrice(p, '12000_18000'), keywords: ['instalacion 12000', 'instalacion 18000', 'instalación 12000', 'instalación 18000'] },
-    { id: 'mo-des-12000', name: 'Desinstalación 12.000 a 18.000 FG (50% M.O.)', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', netPrice: calculateUninstallationPrice(p, '12000_18000'), keywords: ['desinstalacion 12000', 'desinstalacion 18000', 'desinstalación 12000', 'desinstalación 18000'] },
+    { id: 'mo-ins-3000', name: 'Mano de Obra Instalación 3.000 FG', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', costPrice: roundCurrency(p.baseLabor['3000'] || 0), netPrice: calculateLaborPrice(p, '3000'), keywords: ['instalacion 3000', 'instalación 3000', 'mo 3000'] },
+    { id: 'mo-des-3000', name: 'Desinstalación 3.000 FG (50% M.O.)', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', costPrice: roundCurrency((p.baseLabor['3000'] || 0) * 0.5), netPrice: calculateUninstallationPrice(p, '3000'), keywords: ['desinstalacion 3000', 'desinstalación 3000'] },
+    { id: 'mo-ins-4500', name: 'Mano de Obra Instalación 4.500 FG', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', costPrice: roundCurrency(p.baseLabor['4500'] || 0), netPrice: calculateLaborPrice(p, '4500'), keywords: ['instalacion 4500', 'instalación 4500', 'mo 4500'] },
+    { id: 'mo-des-4500', name: 'Desinstalación 4.500 FG (50% M.O.)', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', costPrice: roundCurrency((p.baseLabor['4500'] || 0) * 0.5), netPrice: calculateUninstallationPrice(p, '4500'), keywords: ['desinstalacion 4500', 'desinstalación 4500'] },
+    { id: 'mo-ins-5500', name: 'Mano de Obra Instalación 5.500 FG', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', costPrice: roundCurrency(p.baseLabor['5500'] || 0), netPrice: calculateLaborPrice(p, '5500'), keywords: ['instalacion 5500', 'instalación 5500', 'mo 5500'] },
+    { id: 'mo-des-5500', name: 'Desinstalación 5.500 FG (50% M.O.)', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', costPrice: roundCurrency((p.baseLabor['5500'] || 0) * 0.5), netPrice: calculateUninstallationPrice(p, '5500'), keywords: ['desinstalacion 5500', 'desinstalación 5500'] },
+    { id: 'mo-ins-6000', name: 'Mano de Obra Instalación 6.000 FG', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', costPrice: roundCurrency(p.baseLabor['6000'] || 0), netPrice: calculateLaborPrice(p, '6000'), keywords: ['instalacion 6000', 'instalación 6000', 'mo 6000'] },
+    { id: 'mo-des-6000', name: 'Desinstalación 6.000 FG (50% M.O.)', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', costPrice: roundCurrency((p.baseLabor['6000'] || 0) * 0.5), netPrice: calculateUninstallationPrice(p, '6000'), keywords: ['desinstalacion 6000', 'desinstalación 6000'] },
+    { id: 'mo-ins-8000', name: 'Mano de Obra Instalación 8.000 FG', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', costPrice: roundCurrency(p.baseLabor['8000'] || 0), netPrice: calculateLaborPrice(p, '8000'), keywords: ['instalacion 8000', 'instalación 8000', 'mo 8000'] },
+    { id: 'mo-des-8000', name: 'Desinstalación 8.000 FG (50% M.O.)', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', costPrice: roundCurrency((p.baseLabor['8000'] || 0) * 0.5), netPrice: calculateUninstallationPrice(p, '8000'), keywords: ['desinstalacion 8000', 'desinstalación 8000'] },
+    { id: 'mo-ins-12000', name: 'Mano de Obra Instalación 12.000 a 18.000 FG', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', costPrice: roundCurrency(p.baseLabor['12000_18000'] || 0), netPrice: calculateLaborPrice(p, '12000_18000'), keywords: ['instalacion 12000', 'instalacion 18000', 'instalación 12000', 'instalación 18000'] },
+    { id: 'mo-des-12000', name: 'Desinstalación 12.000 a 18.000 FG (50% M.O.)', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', costPrice: roundCurrency((p.baseLabor['12000_18000'] || 0) * 0.5), netPrice: calculateUninstallationPrice(p, '12000_18000'), keywords: ['desinstalacion 12000', 'desinstalacion 18000', 'desinstalación 12000', 'desinstalación 18000'] },
   ];
+
+  // Los insumos individuales usan su precio de lista de proveedor como costPrice base
+  return items.map((item) => ({
+    ...item,
+    costPrice: item.costPrice !== undefined ? item.costPrice : roundCurrency(item.netPrice || 0),
+  }));
 }
 
 /**

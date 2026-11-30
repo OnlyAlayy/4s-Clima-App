@@ -54,6 +54,7 @@ export {
   OFFICIAL_MATERIALS_CATALOG,
   DEFAULT_PRICING_PARAMETERS,
   calculateCopperPipePrice,
+  calculateArmoredPipeCost,
   calculateArmoredPipePrice,
   calculateLaborPrice,
   calculateUninstallationPrice,

@@ -151,7 +151,7 @@ export default function Sidebar({ isCollapsed = false, toggleSidebar }) {
                   end={end}
                   title={isCollapsed ? (badge > 0 ? `${label} (${badge} pendientes)` : label) : undefined}
                   className={({ isActive }) =>
-                    `sidebar-link ${isCollapsed ? 'justify-center px-0 py-2.5' : ''} ${
+                    `sidebar-link ${isCollapsed ? 'justify-center px-0 py-2' : ''} ${
                       isActive ? 'active' : ''
                     }`
                   }

@@ -1,14 +1,20 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   FileText, Plus, Search, Filter, Download, MessageCircle,
   ArrowRight, CheckCircle2, Clock, XCircle, AlertTriangle,
   Building2, Phone, Mail, Calendar, Trash2, Edit3, Eye,
-  ChevronDown, Layers, DollarSign, TrendingUp, Sparkles, X, Check
+  ChevronDown, Layers, DollarSign, TrendingUp, Sparkles, X, Check,
+  Package, Percent, Lock
 } from 'lucide-react';
 import { supabase } from '@4s-clima/shared/supabase';
 import { formatDate, formatCurrency, roundCurrency } from '@4s-clima/shared/utils';
-import { WORK_ORDER_TYPES, WORK_ORDER_TYPE_LABELS } from '@4s-clima/shared/constants';
+import {
+  WORK_ORDER_TYPES,
+  WORK_ORDER_TYPE_LABELS,
+  DEFAULT_PRICING_PARAMETERS,
+  buildMaterialsCatalog,
+} from '@4s-clima/shared';
 import { generateQuotePDF, openAndDownloadPDF } from '../services/pdfService';
 import { useAdminAuth } from '../App';
 import Swal from 'sweetalert2';
@@ -66,6 +72,7 @@ export default function QuotesPage() {
   const [quotes, setQuotes] = useState([]);
   const [clients, setClients] = useState([]);
   const [leads, setLeads] = useState([]);
+  const [pricingParams, setPricingParams] = useState(DEFAULT_PRICING_PARAMETERS);
   const [isLoading, setIsLoading] = useState(true);
 
   // Filtros
@@ -76,6 +83,12 @@ export default function QuotesPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingQuoteId, setEditingQuoteId] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Buscador de Catálogo Extras y Margen Global en Modal
+  const [catalogQuery, setCatalogQuery] = useState('');
+  const [isCatalogDropdownOpen, setIsCatalogDropdownOpen] = useState(false);
+  const [globalMarginPct, setGlobalMarginPct] = useState('40');
+  const catalogDropdownRef = useRef(null);
 
   // Form State
   const [sourceType, setSourceType] = useState('client'); // 'client' | 'lead' | 'manual'
@@ -94,17 +107,27 @@ export default function QuotesPage() {
   const [notes, setNotes] = useState('');
   const [ivaRate, setIvaRate] = useState(21);
   const [items, setItems] = useState([
-    { id: 1, description: '', quantity: 1, unit_price: '', subtotal: 0 }
+    { id: 1, description: '', unit: 'unidad', quantity: 1, cost_price: '', unit_price: '', subtotal: 0 }
   ]);
 
   useEffect(() => {
     loadData();
   }, []);
 
+  useEffect(() => {
+    const handleClickOutside = (ev) => {
+      if (catalogDropdownRef.current && !catalogDropdownRef.current.contains(ev.target)) {
+        setIsCatalogDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
   const loadData = async () => {
     setIsLoading(true);
     try {
-      const [quotesRes, clientsRes, leadsRes] = await Promise.all([
+      const [quotesRes, clientsRes, leadsRes, paramsRes] = await Promise.all([
         supabase
           .from('quotes')
           .select(`
@@ -122,12 +145,18 @@ export default function QuotesPage() {
         supabase
           .from('leads')
           .select('id, nombre, empresa, telefono, email, estado')
-          .order('created_at', { ascending: false })
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('pricing_parameters')
+          .select('parameters')
+          .eq('id', 'default')
+          .maybeSingle(),
       ]);
 
       if (quotesRes.data) setQuotes(quotesRes.data);
       if (clientsRes.data) setClients(clientsRes.data);
       if (leadsRes.data) setLeads(leadsRes.data);
+      if (paramsRes.data?.parameters) setPricingParams(paramsRes.data.parameters);
     } catch (err) {
       console.error('Error al cargar datos de cotizaciones:', err);
       Swal.fire('Error', 'No se pudieron cargar los presupuestos.', 'error');
@@ -135,6 +164,22 @@ export default function QuotesPage() {
       setIsLoading(false);
     }
   };
+
+  // Catálogo Extras vivo desde parámetros de Supabase
+  const catalogItems = useMemo(() => {
+    return buildMaterialsCatalog(pricingParams);
+  }, [pricingParams]);
+
+  const filteredCatalogOptions = useMemo(() => {
+    const q = catalogQuery.trim().toLowerCase();
+    if (!q) return catalogItems;
+    return catalogItems.filter((item) => {
+      const inName = item.name.toLowerCase().includes(q);
+      const inCat = item.category.toLowerCase().includes(q);
+      const inKw = Array.isArray(item.keywords) && item.keywords.some((k) => k.toLowerCase().includes(q));
+      return inName || inCat || inKw;
+    });
+  }, [catalogItems, catalogQuery]);
 
   // KPIs
   const kpiStats = useMemo(() => {
@@ -209,8 +254,54 @@ export default function QuotesPage() {
   const handleAddItem = () => {
     setItems((prev) => [
       ...prev,
-      { id: Date.now(), description: '', quantity: 1, unit_price: '', subtotal: 0 },
+      { id: Date.now(), description: '', unit: 'unidad', quantity: 1, cost_price: '', unit_price: '', subtotal: 0 },
     ]);
+  };
+
+  const handleAddFromCatalog = (catalogItem) => {
+    const newRow = {
+      id: Date.now() + Math.random(),
+      description: catalogItem.name,
+      unit: catalogItem.unit || 'unidad',
+      quantity: 1,
+      cost_price: roundCurrency(Number(catalogItem.costPrice) || 0),
+      unit_price: roundCurrency(Number(catalogItem.netPrice) || 0),
+      subtotal: roundCurrency(Number(catalogItem.netPrice) || 0),
+    };
+
+    setItems((prev) => {
+      if (
+        prev.length === 1 &&
+        !prev[0].description.trim() &&
+        !Number(prev[0].unit_price) &&
+        !Number(prev[0].cost_price)
+      ) {
+        return [newRow];
+      }
+      return [...prev, newRow];
+    });
+    setCatalogQuery('');
+    setIsCatalogDropdownOpen(false);
+  };
+
+  const handleApplyGlobalMargin = (pctInput) => {
+    const pct = parseFloat(pctInput);
+    if (Number.isNaN(pct) || pct < 0) return;
+    setGlobalMarginPct(String(pct));
+
+    setItems((prev) =>
+      prev.map((it) => {
+        const cost = parseFloat(it.cost_price) || 0;
+        if (cost <= 0) return it;
+        const nextUnitPrice = roundCurrency(cost * (1 + pct / 100));
+        const q = Math.max(0, parseFloat(it.quantity) || 0);
+        return {
+          ...it,
+          unit_price: nextUnitPrice,
+          subtotal: roundCurrency(q * nextUnitPrice),
+        };
+      })
+    );
   };
 
   const handleRemoveItem = (idx) => {
@@ -230,9 +321,9 @@ export default function QuotesPage() {
     });
   };
 
-  // Cálculos de totales en vivo
+  // Cálculos de totales y rentabilidad interna en vivo
   const subtotal = useMemo(() => {
-    return items.reduce((acc, it) => acc + (Number(it.subtotal) || 0), 0);
+    return roundCurrency(items.reduce((acc, it) => acc + (Number(it.subtotal) || 0), 0));
   }, [items]);
 
   const ivaAmount = useMemo(() => {
@@ -243,6 +334,50 @@ export default function QuotesPage() {
   const total = useMemo(() => {
     return roundCurrency(subtotal + ivaAmount);
   }, [subtotal, ivaAmount]);
+
+  const costTotal = useMemo(() => {
+    return roundCurrency(
+      items.reduce((acc, it) => {
+        const q = Math.max(0, parseFloat(it.quantity) || 0);
+        const cp = Math.max(0, parseFloat(it.cost_price) || 0);
+        return acc + q * cp;
+      }, 0)
+    );
+  }, [items]);
+
+  const estimatedProfit = useMemo(() => {
+    return roundCurrency(subtotal - costTotal);
+  }, [subtotal, costTotal]);
+
+  const profitMarginPct = useMemo(() => {
+    if (subtotal <= 0) return 0;
+    return (estimatedProfit / subtotal) * 100;
+  }, [estimatedProfit, subtotal]);
+
+  const profitTrafficLight = useMemo(() => {
+    if (profitMarginPct >= 25) {
+      return {
+        badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
+        textClass: 'text-emerald-600 dark:text-emerald-400',
+        dotClass: 'bg-emerald-500',
+        label: 'Saludable (≥ 25%)',
+      };
+    }
+    if (profitMarginPct >= 10) {
+      return {
+        badgeClass: 'bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800',
+        textClass: 'text-amber-600 dark:text-amber-400',
+        dotClass: 'bg-amber-500',
+        label: 'Ajustado (10% - 24%)',
+      };
+    }
+    return {
+      badgeClass: 'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
+      textClass: 'text-rose-600 dark:text-rose-400',
+      dotClass: 'bg-rose-500',
+      label: 'Margen Bajo (< 10%)',
+    };
+  }, [profitMarginPct]);
 
   // Abrir Modal de Creación
   const handleOpenCreate = () => {
@@ -260,7 +395,10 @@ export default function QuotesPage() {
     setValidUntil(d.toISOString().split('T')[0]);
     setNotes('');
     setIvaRate(21);
-    setItems([{ id: 1, description: '', quantity: 1, unit_price: '', subtotal: 0 }]);
+    setCatalogQuery('');
+    setIsCatalogDropdownOpen(false);
+    setGlobalMarginPct('40');
+    setItems([{ id: 1, description: '', unit: 'unidad', quantity: 1, cost_price: '', unit_price: '', subtotal: 0 }]);
     setIsModalOpen(true);
   };
 
@@ -281,16 +419,21 @@ export default function QuotesPage() {
     setValidUntil(quote.valid_until || '');
     setNotes(quote.notes || '');
     setIvaRate(Number(quote.iva_rate) || 21);
+    setCatalogQuery('');
+    setIsCatalogDropdownOpen(false);
+    setGlobalMarginPct('40');
 
     const loadedItems = Array.isArray(quote.items) && quote.items.length > 0
       ? quote.items.map((it, idx) => ({
           id: idx + 1,
           description: it.description || '',
+          unit: it.unit || 'unidad',
           quantity: it.quantity || 1,
+          cost_price: it.cost_price !== undefined && it.cost_price !== null ? it.cost_price : '',
           unit_price: it.unit_price || '',
           subtotal: it.subtotal || (Number(it.quantity || 1) * Number(it.unit_price || 0))
         }))
-      : [{ id: 1, description: '', quantity: 1, unit_price: '', subtotal: 0 }];
+      : [{ id: 1, description: '', unit: 'unidad', quantity: 1, cost_price: '', unit_price: '', subtotal: 0 }];
     setItems(loadedItems);
     setIsModalOpen(true);
   };
@@ -312,7 +455,9 @@ export default function QuotesPage() {
     try {
       const formattedItems = items.map((it) => ({
         description: it.description.trim(),
+        unit: (it.unit || 'unidad').trim(),
         quantity: Number(it.quantity) || 1,
+        cost_price: roundCurrency(Number(it.cost_price) || 0),
         unit_price: roundCurrency(Number(it.unit_price) || 0),
         subtotal: roundCurrency(Number(it.subtotal) || 0),
       }));
@@ -330,22 +475,45 @@ export default function QuotesPage() {
         iva_rate: ivaRate,
         iva_amount: ivaAmount,
         total,
+        cost_total: costTotal,
+        estimated_profit: estimatedProfit,
         valid_until: validUntil || null,
         notes: notes.trim() || null,
         updated_at: new Date().toISOString(),
       };
 
-      if (!editingQuoteId) {
-        payload.created_by = profile?.id || null;
-        payload.status = 'draft';
-        const { error } = await supabase.from('quotes').insert(payload);
-        if (error) throw error;
-        Swal.fire('Presupuesto Creado', 'El presupuesto comercial fue generado exitosamente.', 'success');
-      } else {
-        const { error } = await supabase.from('quotes').update(payload).eq('id', editingQuoteId);
-        if (error) throw error;
-        Swal.fire('Presupuesto Actualizado', 'Los cambios han sido guardados.', 'success');
+      const saveQuote = async (quotePayload) => {
+        if (!editingQuoteId) {
+          return supabase.from('quotes').insert({
+            ...quotePayload,
+            created_by: profile?.id || null,
+            status: 'draft',
+          });
+        }
+        return supabase.from('quotes').update(quotePayload).eq('id', editingQuoteId);
+      };
+
+      let { error } = await saveQuote(payload);
+
+      // Fallback defensivo si la migración 041 aún no fue ejecutada en Supabase
+      if (
+        error &&
+        (String(error.message || '').includes('cost_total') ||
+          String(error.message || '').includes('estimated_profit'))
+      ) {
+        const { cost_total: _ct, estimated_profit: _ep, ...legacyPayload } = payload;
+        ({ error } = await saveQuote(legacyPayload));
       }
+
+      if (error) throw error;
+
+      Swal.fire(
+        editingQuoteId ? 'Presupuesto Actualizado' : 'Presupuesto Creado',
+        editingQuoteId
+          ? 'Los cambios han sido guardados.'
+          : 'El presupuesto comercial fue generado exitosamente.',
+        'success'
+      );
 
       setIsModalOpen(false);
       await loadData();
@@ -513,17 +681,17 @@ export default function QuotesPage() {
 
       if (woErr) throw new Error('Error al generar la orden de trabajo: ' + woErr.message);
 
-      // 4. Copiar ítems presupuestados como extras en public.extras
+      // 4. Copiar ítems presupuestados como extras en public.extras (conservando cost_price para Job Costing)
       const itemsList = Array.isArray(quote.items) ? quote.items : [];
       if (itemsList.length > 0) {
         const extrasPayload = itemsList.map((it) => ({
           work_order_id: newWo.id,
           description: it.description,
           quantity: Number(it.quantity) || 1,
-          unit_price: Number(it.unit_price) || 0,
-          cost_price: 0,
+          unit_price: roundCurrency(Number(it.unit_price) || 0),
+          cost_price: roundCurrency(Number(it.cost_price) || 0),
           billed: false,
-          unit: 'u',
+          unit: it.unit || 'unidad',
         }));
         await supabase.from('extras').insert(extrasPayload);
       }
@@ -629,7 +797,7 @@ export default function QuotesPage() {
         <div className="card p-5 border-l-4 border-l-blue-500 flex items-center justify-between">
           <div>
             <p className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-              Pendientes Respuesta
+              Pendientes
             </p>
             <h3 className="text-2xl font-extrabold text-blue-600 dark:text-blue-400 mt-1">
               {kpiStats.pendientes}
@@ -796,6 +964,20 @@ export default function QuotesPage() {
                         <span className="text-[10px] text-gray-400 block mt-0.5">
                           {Number(q.iva_rate) > 0 ? `Incluye IVA (${q.iva_rate}%)` : 'Sin IVA discriminado'}
                         </span>
+                        {Number(q.cost_total) > 0 && Number(q.subtotal) > 0 && (() => {
+                          const estProfit = Number(q.estimated_profit ?? (Number(q.subtotal) - Number(q.cost_total)));
+                          const pct = (estProfit / Number(q.subtotal)) * 100;
+                          const colorCls = pct >= 25
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : pct >= 10
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-rose-600 dark:text-rose-400';
+                          return (
+                            <span className={`text-[10px] font-mono font-bold block mt-0.5 ${colorCls}`}>
+                              Ganancia: {formatCurrency(estProfit)} ({pct.toFixed(1)}%)
+                            </span>
+                          );
+                        })()}
                       </td>
 
                       {/* Validez */}
@@ -937,7 +1119,7 @@ export default function QuotesPage() {
       {/* MODAL: Crear / Editar Presupuesto */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fade-in">
-          <div className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl p-6 shadow-2xl border border-gray-100 dark:border-slate-800 space-y-5 max-h-[92vh] overflow-y-auto">
+          <div className="w-full max-w-5xl bg-white dark:bg-slate-900 rounded-3xl p-6 shadow-2xl border border-gray-100 dark:border-slate-800 space-y-5 max-h-[92vh] overflow-y-auto">
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-slate-800">
               <div className="flex items-center gap-3">
@@ -1125,8 +1307,8 @@ export default function QuotesPage() {
               </div>
 
               {/* Constructor Dinámico de Ítems */}
-              <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-slate-800">
-                <div className="flex items-center justify-between">
+              <div className="space-y-3 pt-2 border-t border-gray-100 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
                     Ítems y Materiales del Presupuesto
                   </label>
@@ -1135,62 +1317,241 @@ export default function QuotesPage() {
                     onClick={handleAddItem}
                     className="text-xs font-bold text-brand-600 dark:text-brand-400 hover:underline flex items-center gap-1"
                   >
-                    <Plus size={14} /> Agregar Ítem
+                    <Plus size={14} /> Agregar Ítem Manual
                   </button>
                 </div>
 
-                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                  {items.map((it, idx) => (
-                    <div
-                      key={it.id || idx}
-                      className="flex items-center gap-2 p-2 bg-gray-50 dark:bg-slate-800/50 rounded-xl border border-gray-200 dark:border-slate-700"
-                    >
-                      <span className="text-xs font-bold text-gray-400 w-5 text-center">
-                        {idx + 1}
-                      </span>
+                {/* Barra rápida: Buscador de Catálogo Extras + Control de Margen Global */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70">
+                  {/* Buscador / Selector desde Catálogo Extras */}
+                  <div className="lg:col-span-7 relative" ref={catalogDropdownRef}>
+                    <label className="block text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
+                      Agregar desde Catálogo Extras ({catalogItems.length} ítems)
+                    </label>
+                    <div className="relative">
+                      <Package size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-brand-500 pointer-events-none" />
                       <input
                         type="text"
-                        required
-                        placeholder="Descripción del trabajo, material o equipo..."
-                        value={it.description}
-                        onChange={(e) => handleUpdateItem(idx, 'description', e.target.value)}
-                        className="input text-xs flex-1"
+                        value={catalogQuery}
+                        onFocus={() => setIsCatalogDropdownOpen(true)}
+                        onChange={(e) => {
+                          setCatalogQuery(e.target.value);
+                          setIsCatalogDropdownOpen(true);
+                        }}
+                        placeholder="Buscar material, combo o mano de obra (ej. caño 1/4, ménsula, 3000)..."
+                        className="input pl-9 pr-8 py-2 text-xs w-full bg-white dark:bg-slate-900"
                       />
-                      <input
-                        type="number"
-                        min="1"
-                        step="1"
-                        placeholder="Cant."
-                        value={it.quantity}
-                        onChange={(e) => handleUpdateItem(idx, 'quantity', e.target.value)}
-                        className="input text-xs w-16 text-center"
-                      />
-                      <div className="relative w-28">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400">$</span>
-                        <input
-                          type="number"
-                          min="0"
-                          step="100"
-                          placeholder="P. Unit"
-                          value={it.unit_price}
-                          onChange={(e) => handleUpdateItem(idx, 'unit_price', e.target.value)}
-                          className="input pl-6 text-xs w-full font-mono"
-                        />
-                      </div>
-                      <span className="text-xs font-mono font-bold text-gray-900 dark:text-white w-24 text-right">
-                        {formatCurrency(it.subtotal)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveItem(idx)}
-                        disabled={items.length <= 1}
-                        className="p-1 text-gray-400 hover:text-red-500 disabled:opacity-30"
-                        title="Quitar ítem"
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                      {(catalogQuery || isCatalogDropdownOpen) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCatalogQuery('');
+                            setIsCatalogDropdownOpen(false);
+                          }}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                          title="Cerrar buscador"
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
                     </div>
-                  ))}
+
+                    {isCatalogDropdownOpen && (
+                      <div className="absolute left-0 right-0 mt-1.5 max-h-60 overflow-y-auto rounded-xl bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 shadow-xl z-30 divide-y divide-gray-100 dark:divide-slate-800">
+                        {filteredCatalogOptions.length === 0 ? (
+                          <div className="p-3 text-xs text-gray-400 text-center">
+                            No hay coincidencias en el Catálogo Extras para "{catalogQuery}".
+                          </div>
+                        ) : (
+                          filteredCatalogOptions.map((catItem) => (
+                            <button
+                              key={catItem.id}
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                handleAddFromCatalog(catItem);
+                              }}
+                              className="w-full text-left px-3 py-2 hover:bg-brand-50/70 dark:hover:bg-slate-800 transition-colors flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-semibold text-gray-900 dark:text-white truncate">
+                                  {catItem.name}
+                                </p>
+                                <p className="text-[10px] text-gray-500 dark:text-gray-400 truncate">
+                                  {catItem.category} · Unidad: {catItem.unit}
+                                </p>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <span className="text-[11px] font-mono font-bold text-gray-900 dark:text-white block">
+                                  Venta: {formatCurrency(catItem.netPrice)}
+                                </span>
+                                <span className="text-[10px] font-mono text-gray-400 block">
+                                  Costo: {formatCurrency(catItem.costPrice)}
+                                </span>
+                              </div>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Control opcional: Aplicar margen general (%) */}
+                  <div className="lg:col-span-5">
+                    <label className="block text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
+                      Aplicar Margen General (%) sobre Costo
+                    </label>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {[30, 40, 50].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => handleApplyGlobalMargin(preset)}
+                          className={`px-2 py-1.5 rounded-lg text-[11px] font-bold border transition-colors ${
+                            Number(globalMarginPct) === preset
+                              ? 'bg-brand-600 text-white border-brand-600'
+                              : 'bg-white dark:bg-slate-900 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-slate-700 hover:border-brand-400'
+                          }`}
+                          title={`Recalcular precio de venta con +${preset}% sobre costo interno`}
+                        >
+                          +{preset}%
+                        </button>
+                      ))}
+                      <div className="flex items-center gap-1 flex-1 min-w-[110px]">
+                        <div className="relative flex-1">
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={globalMarginPct}
+                            onChange={(e) => setGlobalMarginPct(e.target.value)}
+                            className="input py-1.5 pl-2.5 pr-6 text-xs font-mono w-full bg-white dark:bg-slate-900"
+                            title="Porcentaje de margen sobre costo interno"
+                          />
+                          <Percent size={11} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleApplyGlobalMargin(globalMarginPct)}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 dark:bg-brand-600 dark:hover:bg-brand-700 text-white text-[11px] font-bold transition-colors shrink-0"
+                        >
+                          Aplicar
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Encabezado de Columnas de Ítems (Desktop) */}
+                <div className="hidden md:grid md:grid-cols-12 gap-2 px-2 text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                  <div className="col-span-4 pl-6">Descripción</div>
+                  <div className="col-span-2">Unidad</div>
+                  <div className="col-span-1 text-center">Cant.</div>
+                  <div className="col-span-2">Costo Int. ($)</div>
+                  <div className="col-span-2">P. Unit. Venta ($)</div>
+                  <div className="col-span-1 text-right pr-6">Subtotal</div>
+                </div>
+
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                  {items.map((it, idx) => {
+                    const baseUnits = ['unidad', 'metro', 'kg', 'litro', 'hora', 'u'];
+                    const unitValue = it.unit || 'unidad';
+                    const unitOptions = baseUnits.includes(unitValue)
+                      ? baseUnits
+                      : [unitValue, ...baseUnits];
+
+                    return (
+                      <div
+                        key={it.id || idx}
+                        className="grid grid-cols-1 md:grid-cols-12 items-center gap-2 p-2 bg-gray-50 dark:bg-slate-800/50 rounded-xl border border-gray-200 dark:border-slate-700"
+                      >
+                        <div className="md:col-span-4 flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-gray-400 w-4 text-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <input
+                            type="text"
+                            required
+                            placeholder="Descripción del trabajo, material o equipo..."
+                            value={it.description}
+                            onChange={(e) => handleUpdateItem(idx, 'description', e.target.value)}
+                            className="input py-2 px-2.5 text-xs w-full"
+                          />
+                        </div>
+
+                        <div className="md:col-span-2">
+                          <select
+                            value={unitValue}
+                            onChange={(e) => handleUpdateItem(idx, 'unit', e.target.value)}
+                            className="select py-2 px-2.5 text-xs w-full"
+                            aria-label="Unidad"
+                          >
+                            {unitOptions.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="md:col-span-1">
+                          <input
+                            type="number"
+                            min="0.01"
+                            step="any"
+                            placeholder="Cant."
+                            value={it.quantity}
+                            onChange={(e) => handleUpdateItem(idx, 'quantity', e.target.value)}
+                            className="input py-2 px-1.5 text-xs w-full text-center font-mono"
+                            title="Cantidad"
+                          />
+                        </div>
+
+                        <div className="md:col-span-2 relative">
+                          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-gray-400 pointer-events-none">$</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="Costo"
+                            value={it.cost_price}
+                            onChange={(e) => handleUpdateItem(idx, 'cost_price', e.target.value)}
+                            className="input py-2 pl-6 pr-2 text-xs w-full font-mono text-gray-600 dark:text-gray-300"
+                            title="Costo interno unitario (no sale en el PDF)"
+                          />
+                        </div>
+
+                        <div className="md:col-span-2 relative">
+                          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-gray-400 pointer-events-none">$</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="P. Venta"
+                            value={it.unit_price}
+                            onChange={(e) => handleUpdateItem(idx, 'unit_price', e.target.value)}
+                            className="input py-2 pl-6 pr-2 text-xs w-full font-mono font-semibold"
+                            title="Precio unitario de venta al cliente"
+                          />
+                        </div>
+
+                        <div className="md:col-span-1 flex items-center justify-end gap-1">
+                          <span className="text-xs font-mono font-bold text-gray-900 dark:text-white truncate" title={formatCurrency(it.subtotal)}>
+                            {formatCurrency(it.subtotal)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveItem(idx)}
+                            disabled={items.length <= 1}
+                            className="p-1 text-gray-400 hover:text-red-500 disabled:opacity-30 shrink-0"
+                            title="Quitar ítem"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1228,6 +1589,46 @@ export default function QuotesPage() {
                     {formatCurrency(total)}
                   </span>
                 </div>
+              </div>
+
+              {/* Panel Interno de Rentabilidad (Solo visible en Admin, nunca en PDF) */}
+              <div className="p-3.5 rounded-2xl bg-slate-100/80 dark:bg-slate-800/40 border border-dashed border-slate-300 dark:border-slate-700 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                    <Lock size={12} className="text-slate-500" />
+                    Análisis Interno de Rentabilidad (No visible en PDF)
+                  </span>
+                  <span className={`badge border text-[11px] ${profitTrafficLight.badgeClass}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${profitTrafficLight.dotClass}`} />
+                    {profitTrafficLight.label}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="flex items-center justify-between text-xs bg-white/80 dark:bg-slate-900/60 px-3 py-2 rounded-xl border border-slate-200/70 dark:border-slate-700/60">
+                    <span className="text-gray-500 dark:text-gray-400">
+                      Costo Estimado Materiales/Insumos:
+                    </span>
+                    <span className="font-mono font-bold text-gray-900 dark:text-white">
+                      {formatCurrency(costTotal)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs bg-white/80 dark:bg-slate-900/60 px-3 py-2 rounded-xl border border-slate-200/70 dark:border-slate-700/60">
+                    <span className="text-gray-500 dark:text-gray-400">
+                      Ganancia Neta Estimada (sin IVA):
+                    </span>
+                    <span className={`font-mono font-extrabold ${profitTrafficLight.textClass}`}>
+                      {formatCurrency(estimatedProfit)} ({profitMarginPct.toFixed(1)}%)
+                    </span>
+                  </div>
+                </div>
+
+                {costTotal === 0 && subtotal > 0 && (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                    Los ítems actuales tienen costo interno $0; ingresá el costo unitario o agregá desde el Catálogo para calcular el margen real.
+                  </p>
+                )}
               </div>
 
               {/* Notas y Condiciones */}
