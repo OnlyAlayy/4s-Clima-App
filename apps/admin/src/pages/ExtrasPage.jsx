@@ -336,7 +336,7 @@ export default function ExtrasPage() {
       alert('Acceso Denegado: Solo el usuario con rol Propietario (Owner) puede restablecer los parámetros.');
       return;
     }
-    if (window.confirm('¿Restablecer todos los costos y parámetros a los valores oficiales de fábrica del Excel y sincronizar en el servidor?')) {
+    if (window.confirm('¿Restablecer todos los costos y parámetros a los valores iniciales de referencia y sincronizar en el servidor?')) {
       setIsSavingParams(true);
       try {
         const { error } = await supabase
@@ -350,7 +350,7 @@ export default function ExtrasPage() {
         if (error) throw error;
 
         setPricingParams(DEFAULT_PRICING_PARAMETERS);
-        setSaveFeedback('Valores oficiales de fábrica restablecidos y sincronizados en la Base de Datos con éxito.');
+        setSaveFeedback('Valores base restablecidos y sincronizados con éxito.');
         setTimeout(() => setSaveFeedback(''), 4000);
       } catch (err) {
         console.error('Error resetting parameters:', err);
@@ -419,7 +419,7 @@ export default function ExtrasPage() {
               }`}
           >
             {isOwner ? <Sliders size={15} /> : <Lock size={14} className="text-amber-500" />}
-            <span>Costos y Parámetros (Hoja 1)</span>
+            <span>Costos y Parámetros</span>
             {!isOwner && (
               <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 bg-amber-100 dark:bg-amber-900/40 px-1.5 py-0.5 rounded">
                 Solo Lectura
@@ -493,7 +493,7 @@ export default function ExtrasPage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="card p-5 bg-gradient-to-br from-white to-gray-50 dark:from-slate-800 dark:to-slate-900">
               <span className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 block mb-1">
-                Subtotal Neto (PRECIO + IVA)
+                Subtotal Neto (Sin IVA)
               </span>
               <div className="text-2xl font-black text-gray-900 dark:text-white font-mono">
                 {formatCurrency(budget.subtotalNeto)}
@@ -834,12 +834,12 @@ export default function ExtrasPage() {
       )}
 
       {/* ========================================================================= */}
-      {/* PESTAÑA 3: COSTOS Y PARÁMETROS (HOJA 1)                                   */}
+      {/* PESTAÑA 3: COSTOS Y PARÁMETROS                                            */}
       {/* ========================================================================= */}
       {activeTab === 'parametros' && (
         <div className="space-y-6 animate-fade-in">
           {/* Barra Superior de Control de Costos y Sincronización */}
-          <div className="card p-4 bg-gray-50/70 dark:bg-slate-850 border border-gray-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="card p-4 bg-gray-50/70 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div>
               <h3 className="font-bold text-sm text-gray-900 dark:text-white flex items-center gap-2">
                 <Sliders className="text-brand-600 dark:text-brand-400" size={17} />
@@ -857,10 +857,10 @@ export default function ExtrasPage() {
                     type="button"
                     onClick={handleResetToFactoryDefaults}
                     className="btn-secondary text-xs px-3 py-2 flex items-center gap-1.5 text-gray-600 dark:text-gray-300 hover:text-gray-900"
-                    title="Restablecer todos los costos a los valores del Excel original"
+                    title="Restablecer costos y márgenes a los valores iniciales de referencia"
                   >
                     <RotateCcw size={13} />
-                    Restablecer Valores de Fábrica
+                    Restablecer Valores Base
                   </button>
                   <button
                     type="button"
@@ -961,14 +961,14 @@ export default function ExtrasPage() {
                 />
               </div>
               <span className="text-[11px] text-gray-400 block pt-1">
-                Celda C2 del Excel (10% comercial)
+                Descuento comercial de proveedor
               </span>
             </div>
 
-            {/* Margen GM Cañería Armada */}
+            {/* Multiplicador Cañería Armada */}
             <div className="card p-4 space-y-2">
               <span className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 block">
-                GM Cañería (Multiplicador T16)
+                Multiplicador Cañería (GM)
               </span>
               <div className="relative">
                 <input
@@ -992,10 +992,10 @@ export default function ExtrasPage() {
               </div>
             </div>
 
-            {/* Margen GM Mano de Obra */}
+            {/* Multiplicador Mano de Obra */}
             <div className="card p-4 space-y-2">
               <span className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 block">
-                GM Mano de Obra (Celda Z16)
+                Multiplicador Mano de Obra (GM)
               </span>
               <div className="relative">
                 <input
@@ -1050,7 +1050,7 @@ export default function ExtrasPage() {
               {supplierSection === 'copper' && (
                 <div className="space-y-4">
                   <div className="text-xs text-gray-500">
-                    Fórmula automática Hoja 1: <code className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-slate-800 font-mono font-bold text-gray-800 dark:text-gray-200">
+                    Fórmula automática por metro: <code className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-slate-800 font-mono font-bold text-gray-800 dark:text-gray-200">
                       (Neto Kg Cobre * Kg Rollo * 1.21) / 15m
                     </code>
                   </div>
