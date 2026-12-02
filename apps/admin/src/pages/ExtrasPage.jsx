@@ -2,13 +2,15 @@ import { useEffect, useState, useMemo } from 'react';
 import {
   DollarSign, Check, AlertCircle, Calculator, BookOpen, Package,
   Search, Copy, CheckCheck, RefreshCw, Layers, ShieldCheck, ArrowRight,
-  Sliders, Save, RotateCcw, Wrench, Lock
+  Sliders, Save, RotateCcw, Wrench, Lock, ChevronDown, ChevronUp, Info
 } from 'lucide-react';
 import { supabase } from '@4s-clima/shared/supabase';
 import { formatCurrency, formatDate } from '@4s-clima/shared/utils';
 import { useAdminAuth } from '../App';
 import {
   INSTALLATION_COMBOS_BY_CAPACITY,
+  ARMORED_PIPE_SIZE_OPTIONS,
+  CAPACITY_PIPE_CONFIG,
   CATALOG_CATEGORIES,
   OFFICIAL_MATERIALS_CATALOG,
   DEFAULT_PRICING_PARAMETERS,
@@ -44,8 +46,15 @@ export default function ExtrasPage() {
 
   // --- Estado para Pestaña 1: Cotizador por Frigorías ---
   const [selectedCapacity, setSelectedCapacity] = useState('3000');
+  const [pipeMode, setPipeMode] = useState('kit'); // 'kit' | 'separate'
+  const [customGasPipe, setCustomGasPipe] = useState(CAPACITY_PIPE_CONFIG['3000'].gasPipe);
+  const [customLiquidPipe, setCustomLiquidPipe] = useState(CAPACITY_PIPE_CONFIG['3000'].liquidPipe);
+  const [showPipeBreakdown, setShowPipeBreakdown] = useState(false);
   const [quantities, setQuantities] = useState({
     pipeMeters: 0,
+    pipeGasMeters: 0,
+    pipeLiquidMeters: 0,
+    pipeAccessoryMeters: 0,
     brackets: 0,
     bracketLegs: 0,
     floorLegs: 0,
@@ -186,10 +195,41 @@ export default function ExtrasPage() {
     return buildMaterialsCatalog(pricingParams);
   }, [pricingParams]);
 
-  // Cálculo en vivo del presupuesto (Hoja RESUMEN)
+  // Cálculo en vivo del presupuesto (Hoja RESUMEN + selector/desglose de caños)
   const budget = useMemo(() => {
-    return calculateComboBudget(selectedCapacity, quantities, dynamicCombos);
-  }, [selectedCapacity, quantities, dynamicCombos]);
+    return calculateComboBudget(
+      selectedCapacity,
+      quantities,
+      dynamicCombos,
+      { mode: pipeMode, gasPipe: customGasPipe, liquidPipe: customLiquidPipe },
+      pricingParams
+    );
+  }, [selectedCapacity, quantities, dynamicCombos, pipeMode, customGasPipe, customLiquidPipe, pricingParams]);
+
+  const handleSelectCapacity = (capKey) => {
+    setSelectedCapacity(capKey);
+    const cfg = CAPACITY_PIPE_CONFIG[capKey] || CAPACITY_PIPE_CONFIG['3000'];
+    setCustomGasPipe(cfg.gasPipe);
+    setCustomLiquidPipe(cfg.liquidPipe);
+  };
+
+  const handleTogglePipeMode = (nextMode) => {
+    if (nextMode === pipeMode) return;
+    setPipeMode(nextMode);
+    if (nextMode === 'separate') {
+      setQuantities((prev) => ({
+        ...prev,
+        pipeGasMeters: prev.pipeMeters,
+        pipeLiquidMeters: prev.pipeMeters,
+        pipeAccessoryMeters: prev.pipeMeters,
+      }));
+    } else {
+      setQuantities((prev) => ({
+        ...prev,
+        pipeMeters: Math.max(prev.pipeGasMeters || 0, prev.pipeLiquidMeters || 0),
+      }));
+    }
+  };
 
   const handleQuantityChange = (key, val) => {
     const num = Math.max(0, parseFloat(val) || 0);
@@ -199,6 +239,9 @@ export default function ExtrasPage() {
   const handleResetQuantitiesToZero = () => {
     setQuantities({
       pipeMeters: 0,
+      pipeGasMeters: 0,
+      pipeLiquidMeters: 0,
+      pipeAccessoryMeters: 0,
       brackets: 0,
       bracketLegs: 0,
       floorLegs: 0,
@@ -211,6 +254,9 @@ export default function ExtrasPage() {
   const handleResetQuantitiesToStandard = () => {
     setQuantities({
       pipeMeters: 3,
+      pipeGasMeters: 3,
+      pipeLiquidMeters: 3,
+      pipeAccessoryMeters: 3,
       brackets: 1,
       bracketLegs: 1,
       floorLegs: 0,
@@ -420,7 +466,7 @@ export default function ExtrasPage() {
                   <button
                     key={capKey}
                     type="button"
-                    onClick={() => setSelectedCapacity(capKey)}
+                    onClick={() => handleSelectCapacity(capKey)}
                     className={`p-3 rounded-xl border text-left transition-all relative
                       ${isSelected
                         ? 'bg-brand-50/80 dark:bg-brand-900/30 border-brand-500 text-brand-900 dark:text-brand-100 shadow-sm ring-1 ring-brand-500'
@@ -501,7 +547,7 @@ export default function ExtrasPage() {
                   Desglose de Materiales e Instalación — {budget.capacityLabel}
                 </h3>
                 <p className="text-xs text-gray-500 dark:text-gray-400">
-                  Ajustá las cantidades necesarias para recalcular en tiempo real
+                  Ajustá las cantidades, cambiá el diámetro de cada caño o separalos por medida
                 </p>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -518,16 +564,179 @@ export default function ExtrasPage() {
                   type="button"
                   onClick={handleResetQuantitiesToStandard}
                   className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-brand-50 hover:bg-brand-100 dark:bg-brand-950/40 dark:hover:bg-brand-900/40 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800 transition-colors flex items-center gap-1.5"
-                  title="Cargar combo estándar sugerido (3m caño + ménsula + patas + fijaciones + mano de obra)"
+                  title="Cargar combo estándar sugerido (3m cañería + ménsula + patas + fijaciones + mano de obra)"
                 >
                   <Package size={13} />
                   <span>Combo Estándar (3m)</span>
                 </button>
                 <span className="text-xs font-mono px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 font-semibold self-start sm:self-auto">
-                  Cañería: {budget.pipeSpecs}
+                  Caños: {budget.pipeSpecs}
                 </span>
               </div>
             </div>
+
+            {/* Barra de Configuración de Cañería (Selector de Medidas + Modo Separado + Desglose Transparente) */}
+            {(() => {
+              const bd = budget.pipeBreakdown;
+              const defaultCfg = CAPACITY_PIPE_CONFIG[selectedCapacity] || CAPACITY_PIPE_CONFIG['3000'];
+              const isCustomSpec =
+                customGasPipe !== defaultCfg.gasPipe || customLiquidPipe !== defaultCfg.liquidPipe;
+
+              return (
+                <div className="px-4 py-3 bg-slate-50/80 dark:bg-slate-800/40 border-b border-gray-100 dark:border-slate-800 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    {/* Modo de cotización de caños */}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                        Cañería:
+                      </span>
+                      <div className="inline-flex p-0.5 rounded-xl bg-gray-200/70 dark:bg-slate-900 border border-gray-200 dark:border-slate-700">
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePipeMode('kit')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                            pipeMode === 'kit'
+                              ? 'bg-white dark:bg-slate-800 text-brand-600 dark:text-brand-400 shadow-xs'
+                              : 'text-gray-600 dark:text-gray-400 hover:text-gray-900'
+                          }`}
+                        >
+                          Kit Armado (Par completo)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePipeMode('separate')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                            pipeMode === 'separate'
+                              ? 'bg-white dark:bg-slate-800 text-brand-600 dark:text-brand-400 shadow-xs'
+                              : 'text-gray-600 dark:text-gray-400 hover:text-gray-900'
+                          }`}
+                        >
+                          Caños Separados (x medida)
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Selectores de diámetros de caño */}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                          Caño 1:
+                        </span>
+                        <select
+                          value={customGasPipe}
+                          onChange={(e) => setCustomGasPipe(e.target.value)}
+                          className="px-2 py-1 text-xs font-mono font-bold rounded-lg bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 text-gray-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-brand-500"
+                        >
+                          {ARMORED_PIPE_SIZE_OPTIONS.map((sz) => (
+                            <option key={sz} value={sz}>
+                              {sz}" ({formatCurrency(calculateCopperPipePrice(pricingParams, sz))}/m)
+                            </option>
+                          ))}
+                          <option value="none">Sin caño</option>
+                        </select>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                          Caño 2:
+                        </span>
+                        <select
+                          value={customLiquidPipe}
+                          onChange={(e) => setCustomLiquidPipe(e.target.value)}
+                          className="px-2 py-1 text-xs font-mono font-bold rounded-lg bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 text-gray-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-brand-500"
+                        >
+                          {ARMORED_PIPE_SIZE_OPTIONS.map((sz) => (
+                            <option key={sz} value={sz}>
+                              {sz}" ({formatCurrency(calculateCopperPipePrice(pricingParams, sz))}/m)
+                            </option>
+                          ))}
+                          <option value="none">Sin caño</option>
+                        </select>
+                      </div>
+
+                      {isCustomSpec && (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectCapacity(selectedCapacity)}
+                          className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 hover:underline px-1.5 py-1"
+                          title="Volver a las medidas recomendadas de esta capacidad"
+                        >
+                          Restaurar ({defaultCfg.pipeSpecs})
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setShowPipeBreakdown((prev) => !prev)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 text-gray-700 dark:text-gray-300 hover:border-brand-400 transition-colors"
+                      >
+                        <Info size={13} className="text-brand-500" />
+                        <span>Composición del metro</span>
+                        {showPipeBreakdown ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Panel desplegable con desglose transparente de Hoja1 */}
+                  {showPipeBreakdown && bd && (
+                    <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 text-xs space-y-2 animate-fade-in">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-gray-100 dark:border-slate-800">
+                        <span className="font-bold text-gray-800 dark:text-gray-200">
+                          Composición real de 1 metro armado ({bd.specLabel}) según fórmula Hoja 1
+                        </span>
+                        <span className="font-mono font-bold text-brand-600 dark:text-brand-400">
+                          Venta/m: {formatCurrency(bd.salePrice)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                        {bd.gasPipeSize !== 'none' && (
+                          <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                            <span className="text-[10px] text-gray-400 block">Caño {bd.gasPipeSize}" + Aisl.</span>
+                            <span className="font-mono font-bold text-gray-900 dark:text-white">
+                              {formatCurrency(bd.gasPipeCost)} + {formatCurrency(bd.gasInsCost)}
+                            </span>
+                          </div>
+                        )}
+                        {bd.liquidPipeSize !== 'none' && (
+                          <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                            <span className="text-[10px] text-gray-400 block">Caño {bd.liquidPipeSize}" + Aisl.</span>
+                            <span className="font-mono font-bold text-gray-900 dark:text-white">
+                              {formatCurrency(bd.liquidPipeCost)} + {formatCurrency(bd.liquidInsCost)}
+                            </span>
+                          </div>
+                        )}
+                        <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                          <span className="text-[10px] text-gray-400 block">Manguera {bd.hoseSize}"</span>
+                          <span className="font-mono font-bold text-gray-900 dark:text-white">
+                            {formatCurrency(bd.hoseCost)}
+                          </span>
+                        </div>
+                        <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                          <span className="text-[10px] text-gray-400 block">Cable {bd.cableType} + Cintas</span>
+                          <span className="font-mono font-bold text-gray-900 dark:text-white">
+                            {formatCurrency(bd.cableCost)} + {formatCurrency(bd.tapeCost)}
+                          </span>
+                        </div>
+                        <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                          <span className="text-[10px] text-gray-400 block">Base + {(bd.wasteFactor * 100).toFixed(0)}% Desp.</span>
+                          <span className="font-mono font-bold text-gray-900 dark:text-white">
+                            {formatCurrency(bd.internalCost)}
+                          </span>
+                        </div>
+                        <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50">
+                          <span className="text-[10px] text-emerald-700 dark:text-emerald-400 block">
+                            x GM {bd.marginGM} (Final Neto/m)
+                          </span>
+                          <span className="font-mono font-extrabold text-emerald-700 dark:text-emerald-300">
+                            {formatCurrency(bd.salePrice)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="table-container">
               <table>
@@ -543,13 +752,7 @@ export default function ExtrasPage() {
                 </thead>
                 <tbody>
                   {budget.lineItems.map((item) => {
-                    let qtyKey = 'pipeMeters';
-                    if (item.key === 'bracket') qtyKey = 'brackets';
-                    else if (item.key === 'bracketLegs') qtyKey = 'bracketLegs';
-                    else if (item.key === 'floorLegs') qtyKey = 'floorLegs';
-                    else if (item.key === 'fixingKit') qtyKey = 'fixingKits';
-                    else if (item.key === 'installationLabor') qtyKey = 'installationLabor';
-                    else if (item.key === 'uninstallationLabor') qtyKey = 'uninstallation';
+                    const qtyKey = item.qtyKey || 'pipeMeters';
 
                     return (
                       <tr key={item.key}>
@@ -564,7 +767,7 @@ export default function ExtrasPage() {
                             type="number"
                             min="0"
                             step="1"
-                            value={quantities[qtyKey]}
+                            value={quantities[qtyKey] ?? 0}
                             onChange={(e) => handleQuantityChange(qtyKey, e.target.value)}
                             className="w-18 px-2 py-1 text-center font-bold text-sm bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
                           />

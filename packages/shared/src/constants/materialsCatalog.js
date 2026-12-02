@@ -129,88 +129,182 @@ export function calculateCopperPipePrice(params, sizeKey) {
   return roundCurrency(price);
 }
 
-function computeArmoredPipeCostRaw(params, capacityKey) {
+/**
+ * Diámetros estándar disponibles para cañería armada (cobre + aislación Bellini).
+ */
+export const ARMORED_PIPE_SIZE_OPTIONS = ['1/4', '3/8', '1/2', '5/8', '3/4', '7/8'];
+
+/**
+ * Especificación real por capacidad según fórmulas Hoja1!Q17:X22 del Excel oficial.
+ * (Nota: corrige etiquetas desfasadas del Excel en 4500 [1/2 y 3/8], 5500 [3/4 y 1/4] y 8000 [5/8 y 3/8]).
+ */
+export const CAPACITY_PIPE_CONFIG = {
+  '3000': {
+    label: '3.000 frig/h',
+    gasPipe: '1/2',
+    liquidPipe: '1/4',
+    pipeSpecs: '1/2" y 1/4"',
+    hose: '3/4',
+    cable: '7x1.5',
+    bracketKey: 'bracket42',
+    bracketLabel: 'Ménsula 42cm',
+    floorLegsKey: 'floorLeg',
+    floorLegsLabel: 'Patas Piso',
+  },
+  '4500': {
+    label: '4.500 frig/h',
+    gasPipe: '1/2',
+    liquidPipe: '3/8',
+    pipeSpecs: '1/2" y 3/8"',
+    hose: '3/4',
+    cable: '7x1.5',
+    bracketKey: 'bracket52',
+    bracketLabel: 'Ménsula 52cm',
+    floorLegsKey: 'floorLeg',
+    floorLegsLabel: 'Patas Piso',
+  },
+  '5500': {
+    label: '5.500 frig/h',
+    gasPipe: '3/4',
+    liquidPipe: '1/4',
+    pipeSpecs: '3/4" y 1/4"',
+    hose: '3/4',
+    cable: '7x2.5',
+    bracketKey: 'bracket62',
+    bracketLabel: 'Ménsula 62cm',
+    floorLegsKey: 'floorLeg',
+    floorLegsLabel: 'Patas Piso',
+  },
+  '6000': {
+    label: '6.000 frig/h',
+    gasPipe: '5/8',
+    liquidPipe: '1/4',
+    pipeSpecs: '5/8" y 1/4"',
+    hose: '5/8',
+    cable: '7x2.5',
+    bracketKey: 'bracket82',
+    bracketLabel: 'Ménsula 82cm',
+    floorLegsKey: 'floorLeg',
+    floorLegsLabel: 'Patas Piso',
+  },
+  '8000': {
+    label: '8.000 frig/h',
+    gasPipe: '5/8',
+    liquidPipe: '3/8',
+    pipeSpecs: '5/8" y 3/8"',
+    hose: '5/8',
+    cable: '7x2.5',
+    bracketKey: 'bracket82',
+    bracketLabel: 'Ménsula 82cm',
+    floorLegsKey: 'floorLeg',
+    floorLegsLabel: 'Patas Piso',
+  },
+  '12000_18000': {
+    label: '12.000 a 18.000 frig/h',
+    gasPipe: '3/4',
+    liquidPipe: '3/8',
+    pipeSpecs: '3/4" y 3/8"',
+    hose: '5/8',
+    cable: '7x2.5',
+    bracketKey: 'bracket82',
+    bracketLabel: 'Ménsula 82cm',
+    floorLegsKey: 'floorLeg5TR',
+    floorLegsLabel: 'Patas Piso 5 TR',
+  },
+};
+
+/**
+ * Calcula el desglose completo por metro de cañería armada (o combinación personalizada de diámetros).
+ * Permite calcular ambos caños juntos (modo kit) o cada línea independiente (+5% desperdicio × GM).
+ */
+export function calculateArmoredPipeBreakdown(params, capacityKey = '3000', customSpec = null) {
   const p = params || DEFAULT_PRICING_PARAMETERS;
-  const tapeCost = (p.tapesReld.whiteWithAdhesive / 10) + (p.tapesReld.whiteWithoutAdhesive / 5);
-  let liquidPipe = 0;
-  let gasPipe = 0;
-  let liquidIns = 0;
-  let gasIns = 0;
-  let hose = 0;
-  let cable = 0;
+  const cfg = CAPACITY_PIPE_CONFIG[capacityKey] || CAPACITY_PIPE_CONFIG['3000'];
 
-  switch (capacityKey) {
-    case '3000':
-      liquidPipe = calculateCopperPipePrice(p, '1/4');
-      gasPipe = calculateCopperPipePrice(p, '1/2');
-      liquidIns = p.insulationBellini['1/4'] || 0;
-      gasIns = p.insulationBellini['1/2'] || 0;
-      hose = p.hosesReld['3/4'] || 0;
-      cable = p.cablesReld['7x1.5'] || 0;
-      break;
-    case '4500':
-      liquidPipe = calculateCopperPipePrice(p, '3/8');
-      gasPipe = calculateCopperPipePrice(p, '1/2');
-      liquidIns = p.insulationBellini['3/8'] || 0;
-      gasIns = p.insulationBellini['1/2'] || 0;
-      hose = p.hosesReld['3/4'] || 0;
-      cable = p.cablesReld['7x1.5'] || 0;
-      break;
-    case '5500':
-      liquidPipe = calculateCopperPipePrice(p, '1/4');
-      gasPipe = calculateCopperPipePrice(p, '3/4');
-      liquidIns = p.insulationBellini['1/4'] || 0;
-      gasIns = p.insulationBellini['3/4'] || 0;
-      hose = p.hosesReld['3/4'] || 0;
-      cable = p.cablesReld['7x2.5'] || 0;
-      break;
-    case '6000':
-      liquidPipe = calculateCopperPipePrice(p, '1/4');
-      gasPipe = calculateCopperPipePrice(p, '5/8');
-      liquidIns = p.insulationBellini['1/4'] || 0;
-      gasIns = p.insulationBellini['5/8'] || 0;
-      hose = p.hosesReld['5/8'] || 0;
-      cable = p.cablesReld['7x2.5'] || 0;
-      break;
-    case '8000':
-      liquidPipe = calculateCopperPipePrice(p, '3/8');
-      gasPipe = calculateCopperPipePrice(p, '5/8');
-      liquidIns = p.insulationBellini['3/8'] || 0;
-      gasIns = p.insulationBellini['5/8'] || 0;
-      hose = p.hosesReld['5/8'] || 0;
-      cable = p.cablesReld['7x2.5'] || 0;
-      break;
-    case '12000_18000':
-      liquidPipe = calculateCopperPipePrice(p, '3/8');
-      gasPipe = calculateCopperPipePrice(p, '3/4');
-      liquidIns = p.insulationBellini['3/8'] || 0;
-      gasIns = p.insulationBellini['3/4'] || 0;
-      hose = p.hosesReld['5/8'] || 0;
-      cable = p.cablesReld['7x2.5'] || 0;
-      break;
-    default:
-      return 0;
-  }
+  const gasPipeSize = customSpec?.gasPipe !== undefined ? customSpec.gasPipe : cfg.gasPipe;
+  const liquidPipeSize = customSpec?.liquidPipe !== undefined ? customSpec.liquidPipe : cfg.liquidPipe;
+  const hoseSize = customSpec?.hose || cfg.hose;
+  const cableType = customSpec?.cable || cfg.cable;
 
-  const baseCombo = liquidPipe + gasPipe + liquidIns + gasIns + hose + cable + tapeCost;
-  return baseCombo * (1 + p.wasteFactor);
+  const hasGas = Boolean(gasPipeSize && gasPipeSize !== 'none');
+  const hasLiquid = Boolean(liquidPipeSize && liquidPipeSize !== 'none');
+
+  const gasPipeCost = hasGas ? calculateCopperPipePrice(p, gasPipeSize) : 0;
+  const gasInsCost = hasGas ? (p.insulationBellini?.[gasPipeSize] || 0) : 0;
+
+  const liquidPipeCost = hasLiquid ? calculateCopperPipePrice(p, liquidPipeSize) : 0;
+  const liquidInsCost = hasLiquid ? (p.insulationBellini?.[liquidPipeSize] || 0) : 0;
+
+  const hoseCost = p.hosesReld?.[hoseSize] || 0;
+  const cableCost = p.cablesReld?.[cableType] || 0;
+  const tapeCost = ((p.tapesReld?.whiteWithAdhesive || 0) / 10) + ((p.tapesReld?.whiteWithoutAdhesive || 0) / 5);
+
+  const wasteFactor = p.wasteFactor ?? 0.05;
+  const marginGM = p.pipeMarginGM ?? 1.40;
+  const multiplier = (1 + wasteFactor) * marginGM;
+
+  const gasLineBaseCost = gasPipeCost + gasInsCost;
+  const liquidLineBaseCost = liquidPipeCost + liquidInsCost;
+  const accessoriesBaseCost = hoseCost + cableCost + tapeCost;
+
+  const materialsBaseSum = gasLineBaseCost + liquidLineBaseCost + accessoriesBaseCost;
+  const wasteAmount = materialsBaseSum * wasteFactor;
+  const rawInternalCost = materialsBaseSum * (1 + wasteFactor);
+
+  const activeSizes = [
+    hasGas ? `${gasPipeSize}"` : null,
+    hasLiquid ? `${liquidPipeSize}"` : null,
+  ].filter(Boolean);
+  const specLabel = activeSizes.length > 0 ? activeSizes.join(' y ') : 'Solo complementos';
+
+  return {
+    capacityKey,
+    gasPipeSize: hasGas ? gasPipeSize : 'none',
+    liquidPipeSize: hasLiquid ? liquidPipeSize : 'none',
+    specLabel,
+    hoseSize,
+    cableType,
+    gasPipeCost: roundCurrency(gasPipeCost),
+    gasInsCost: roundCurrency(gasInsCost),
+    gasLineBaseCost: roundCurrency(gasLineBaseCost),
+    gasLineSalePrice: roundCurrency(gasLineBaseCost * multiplier),
+    liquidPipeCost: roundCurrency(liquidPipeCost),
+    liquidInsCost: roundCurrency(liquidInsCost),
+    liquidLineBaseCost: roundCurrency(liquidLineBaseCost),
+    liquidLineSalePrice: roundCurrency(liquidLineBaseCost * multiplier),
+    hoseCost: roundCurrency(hoseCost),
+    cableCost: roundCurrency(cableCost),
+    tapeCost: roundCurrency(tapeCost),
+    accessoriesBaseCost: roundCurrency(accessoriesBaseCost),
+    accessoriesSalePrice: roundCurrency(accessoriesBaseCost * multiplier),
+    materialsBaseSum: roundCurrency(materialsBaseSum),
+    wasteFactor,
+    wasteAmount: roundCurrency(wasteAmount),
+    internalCost: roundCurrency(rawInternalCost),
+    marginGM,
+    salePrice: roundCurrency(rawInternalCost * marginGM),
+  };
+}
+
+function computeArmoredPipeCostRaw(params, capacityKey, customSpec = null) {
+  const p = params || DEFAULT_PRICING_PARAMETERS;
+  const bd = calculateArmoredPipeBreakdown(p, capacityKey, customSpec);
+  return bd.materialsBaseSum * (1 + (p.wasteFactor ?? 0.05));
 }
 
 /**
  * Calcula el costo interno del Metro de Caño Armado por Capacidad (sin margen GM).
  */
-export function calculateArmoredPipeCost(params, capacityKey) {
-  return roundCurrency(computeArmoredPipeCostRaw(params, capacityKey));
+export function calculateArmoredPipeCost(params, capacityKey, customSpec = null) {
+  return roundCurrency(computeArmoredPipeCostRaw(params, capacityKey, customSpec));
 }
 
 /**
  * Calcula el precio de venta del Metro de Caño Armado por Capacidad (Hoja1!Q17:X22).
  * Fórmula Hoja1: (Caño Líq + Caño Gas + Aisl Líq + Aisl Gas + Manguera + Cable + Cinta c/adh/10 + Cinta s/adh/5) * (1 + wasteFactor) * pipeMarginGM
  */
-export function calculateArmoredPipePrice(params, capacityKey) {
-  const p = params || DEFAULT_PRICING_PARAMETERS;
-  const rawCost = computeArmoredPipeCostRaw(p, capacityKey);
-  return roundCurrency(rawCost * p.pipeMarginGM);
+export function calculateArmoredPipePrice(params, capacityKey, customSpec = null) {
+  return calculateArmoredPipeBreakdown(params, capacityKey, customSpec).salePrice;
 }
 
 /**
@@ -235,92 +329,64 @@ export function calculateUninstallationPrice(params, capacityKey) {
  */
 export function buildCombosByCapacity(params = DEFAULT_PRICING_PARAMETERS) {
   const p = params || DEFAULT_PRICING_PARAMETERS;
-  return {
-    '3000': {
-      capacityKey: '3000',
-      label: '3.000 frig/h',
-      pipeSpecs: '1/2" - 1/4"',
-      items: {
-        pipeMeter: { label: 'Metros de Caño (1/2 - 1/4)', unit: 'metro', price: calculateArmoredPipePrice(p, '3000') },
-        bracket: { label: 'Ménsula 42cm', unit: 'unidad', price: p.bracketsAndFixings.bracket42 },
-        bracketLegs: { label: 'Patas Ménsula', unit: 'unidad', price: p.bracketsAndFixings.bracketLeg },
-        floorLegs: { label: 'Patas Piso', unit: 'unidad', price: p.bracketsAndFixings.floorLeg },
-        fixingKit: { label: 'Kit Fijación', unit: 'unidad', price: p.bracketsAndFixings.fixingKit },
-        installationLabor: { label: 'Mano de Obra Instalación 3.000 FG', unit: 'unidad', price: calculateLaborPrice(p, '3000') },
-        uninstallationLabor: { label: 'Desinstalación 3.000 FG (50% M.O.)', unit: 'unidad', price: calculateUninstallationPrice(p, '3000') },
-      },
-    },
-    '4500': {
-      capacityKey: '4500',
-      label: '4.500 frig/h',
-      pipeSpecs: '1/2" - 1/4"',
-      items: {
-        pipeMeter: { label: 'Metros de Caño (1/2 - 1/4)', unit: 'metro', price: calculateArmoredPipePrice(p, '4500') },
-        bracket: { label: 'Ménsula 52cm', unit: 'unidad', price: p.bracketsAndFixings.bracket52 },
-        bracketLegs: { label: 'Patas Ménsula', unit: 'unidad', price: p.bracketsAndFixings.bracketLeg },
-        floorLegs: { label: 'Patas Piso', unit: 'unidad', price: p.bracketsAndFixings.floorLeg },
-        fixingKit: { label: 'Kit Fijación', unit: 'unidad', price: p.bracketsAndFixings.fixingKit },
-        installationLabor: { label: 'Mano de Obra Instalación 4.500 FG', unit: 'unidad', price: calculateLaborPrice(p, '4500') },
-        uninstallationLabor: { label: 'Desinstalación 4.500 FG (50% M.O.)', unit: 'unidad', price: calculateUninstallationPrice(p, '4500') },
-      },
-    },
-    '5500': {
-      capacityKey: '5500',
-      label: '5.500 frig/h',
-      pipeSpecs: '5/8" - 1/4"',
-      items: {
-        pipeMeter: { label: 'Metros de Caño (5/8 - 1/4)', unit: 'metro', price: calculateArmoredPipePrice(p, '5500') },
-        bracket: { label: 'Ménsula 62cm', unit: 'unidad', price: p.bracketsAndFixings.bracket62 },
-        bracketLegs: { label: 'Patas Ménsula', unit: 'unidad', price: p.bracketsAndFixings.bracketLeg },
-        floorLegs: { label: 'Patas Piso', unit: 'unidad', price: p.bracketsAndFixings.floorLeg },
-        fixingKit: { label: 'Kit Fijación', unit: 'unidad', price: p.bracketsAndFixings.fixingKit },
-        installationLabor: { label: 'Mano de Obra Instalación 5.500 FG', unit: 'unidad', price: calculateLaborPrice(p, '5500') },
-        uninstallationLabor: { label: 'Desinstalación 5.500 FG (50% M.O.)', unit: 'unidad', price: calculateUninstallationPrice(p, '5500') },
-      },
-    },
-    '6000': {
-      capacityKey: '6000',
-      label: '6.000 frig/h',
-      pipeSpecs: '5/8" - 1/4"',
-      items: {
-        pipeMeter: { label: 'Metros de Caño (5/8 - 1/4)', unit: 'metro', price: calculateArmoredPipePrice(p, '6000') },
-        bracket: { label: 'Ménsula 82cm', unit: 'unidad', price: p.bracketsAndFixings.bracket82 },
-        bracketLegs: { label: 'Patas Ménsula', unit: 'unidad', price: p.bracketsAndFixings.bracketLeg },
-        floorLegs: { label: 'Patas Piso', unit: 'unidad', price: p.bracketsAndFixings.floorLeg },
-        fixingKit: { label: 'Kit Fijación', unit: 'unidad', price: p.bracketsAndFixings.fixingKit },
-        installationLabor: { label: 'Mano de Obra Instalación 6.000 FG', unit: 'unidad', price: calculateLaborPrice(p, '6000') },
-        uninstallationLabor: { label: 'Desinstalación 6.000 FG (50% M.O.)', unit: 'unidad', price: calculateUninstallationPrice(p, '6000') },
-      },
-    },
-    '8000': {
-      capacityKey: '8000',
-      label: '8.000 frig/h',
-      pipeSpecs: '5/8" - 1/8"',
-      items: {
-        pipeMeter: { label: 'Metros de Caño (5/8 - 1/8)', unit: 'metro', price: calculateArmoredPipePrice(p, '8000') },
-        bracket: { label: 'Ménsula 82cm', unit: 'unidad', price: p.bracketsAndFixings.bracket82 },
-        bracketLegs: { label: 'Patas Ménsula', unit: 'unidad', price: p.bracketsAndFixings.bracketLeg },
-        floorLegs: { label: 'Patas Piso', unit: 'unidad', price: p.bracketsAndFixings.floorLeg },
-        fixingKit: { label: 'Kit Fijación', unit: 'unidad', price: p.bracketsAndFixings.fixingKit },
-        installationLabor: { label: 'Mano de Obra Instalación 8.000 FG', unit: 'unidad', price: calculateLaborPrice(p, '8000') },
-        uninstallationLabor: { label: 'Desinstalación 8.000 FG (50% M.O.)', unit: 'unidad', price: calculateUninstallationPrice(p, '8000') },
-      },
-    },
-    '12000_18000': {
-      capacityKey: '12000_18000',
-      label: '12.000 a 18.000 frig/h',
-      pipeSpecs: '3/8" - 3/4"',
-      items: {
-        pipeMeter: { label: 'Metros de Caño (3/8 - 3/4)', unit: 'metro', price: calculateArmoredPipePrice(p, '12000_18000') },
-        bracket: { label: 'Ménsula 82cm', unit: 'unidad', price: p.bracketsAndFixings.bracket82 },
-        bracketLegs: { label: 'Patas Ménsula', unit: 'unidad', price: p.bracketsAndFixings.bracketLeg },
-        floorLegs: { label: 'Patas Piso 5 TR', unit: 'unidad', price: p.bracketsAndFixings.floorLeg5TR },
-        fixingKit: { label: 'Kit Fijación', unit: 'unidad', price: p.bracketsAndFixings.fixingKit },
-        installationLabor: { label: 'Mano de Obra Instalación 12.000-18.000 FG', unit: 'unidad', price: calculateLaborPrice(p, '12000_18000') },
-        uninstallationLabor: { label: 'Desinstalación 12.000-18.000 FG (50% M.O.)', unit: 'unidad', price: calculateUninstallationPrice(p, '12000_18000') },
-      },
-    },
+  const fgTag = {
+    '3000': '3.000 FG',
+    '4500': '4.500 FG',
+    '5500': '5.500 FG',
+    '6000': '6.000 FG',
+    '8000': '8.000 FG',
+    '12000_18000': '12.000-18.000 FG',
   };
+
+  const result = {};
+  for (const [key, cfg] of Object.entries(CAPACITY_PIPE_CONFIG)) {
+    const tag = fgTag[key] || cfg.label;
+    result[key] = {
+      capacityKey: key,
+      label: cfg.label,
+      gasPipe: cfg.gasPipe,
+      liquidPipe: cfg.liquidPipe,
+      pipeSpecs: cfg.pipeSpecs,
+      items: {
+        pipeMeter: {
+          label: `Kit Cañería Armada (${cfg.pipeSpecs} + aisl. + cable + mang.)`,
+          unit: 'metro',
+          price: calculateArmoredPipePrice(p, key),
+        },
+        bracket: {
+          label: cfg.bracketLabel,
+          unit: 'unidad',
+          price: p.bracketsAndFixings?.[cfg.bracketKey] || 0,
+        },
+        bracketLegs: {
+          label: 'Patas Ménsula',
+          unit: 'unidad',
+          price: p.bracketsAndFixings?.bracketLeg || 0,
+        },
+        floorLegs: {
+          label: cfg.floorLegsLabel,
+          unit: 'unidad',
+          price: p.bracketsAndFixings?.[cfg.floorLegsKey] || 0,
+        },
+        fixingKit: {
+          label: 'Kit Fijación',
+          unit: 'unidad',
+          price: p.bracketsAndFixings?.fixingKit || 0,
+        },
+        installationLabor: {
+          label: `Mano de Obra Instalación ${tag}`,
+          unit: 'unidad',
+          price: calculateLaborPrice(p, key),
+        },
+        uninstallationLabor: {
+          label: `Desinstalación ${tag} (50% M.O.)`,
+          unit: 'unidad',
+          price: calculateUninstallationPrice(p, key),
+        },
+      },
+    };
+  }
+  return result;
 }
 
 /**
@@ -337,66 +403,66 @@ export function buildMaterialsCatalog(params = DEFAULT_PRICING_PARAMETERS) {
     // --- COMBOS POR FRIGORÍAS ---
     {
       id: 'mat-combo-3000',
-      name: 'Cañería Instalación Completa 3.000 FG (1/2" - 1/4")',
+      name: 'Kit Cañería Armada 3.000 FG (1/2" y 1/4" + aisl. + cable + mang.)',
       category: CATALOG_CATEGORIES.COMBOS,
       unit: 'metro',
       costPrice: calculateArmoredPipeCost(p, '3000'),
       netPrice: calculateArmoredPipePrice(p, '3000'),
-      keywords: ['3000', '3.000', 'cañeria 3000', 'caño 3000', '1/2 1/4'],
+      keywords: ['kit cañeria 3000', 'kit cañeria armada (1/2" y 1/4" - 3000', 'cañeria 3000', '1/2" - 1/4" - 3000', '1/2 1/4', '3000 frig'],
     },
     {
       id: 'mat-combo-4500',
-      name: 'Cañería Instalación Completa 4.500 FG (1/2" - 1/4")',
+      name: 'Kit Cañería Armada 4.500 FG (1/2" y 3/8" + aisl. + cable + mang.)',
       category: CATALOG_CATEGORIES.COMBOS,
       unit: 'metro',
       costPrice: calculateArmoredPipeCost(p, '4500'),
       netPrice: calculateArmoredPipePrice(p, '4500'),
-      keywords: ['4500', '4.500', 'cañeria 4500', 'caño 4500'],
+      keywords: ['kit cañeria 4500', 'kit cañeria armada (1/2" y 3/8" - 4500', 'cañeria 4500', '1/2" - 1/4" - 4500', '1/2 3/8', '4500 frig'],
     },
     {
       id: 'mat-combo-5500',
-      name: 'Cañería Instalación Completa 5.500 FG (5/8" - 1/4")',
+      name: 'Kit Cañería Armada 5.500 FG (3/4" y 1/4" + aisl. + cable + mang.)',
       category: CATALOG_CATEGORIES.COMBOS,
       unit: 'metro',
       costPrice: calculateArmoredPipeCost(p, '5500'),
       netPrice: calculateArmoredPipePrice(p, '5500'),
-      keywords: ['5500', '5.500', 'cañeria 5500', 'caño 5500', '5/8 1/4'],
+      keywords: ['kit cañeria 5500', 'kit cañeria armada (3/4" y 1/4" - 5500', 'cañeria 5500', '3/4" - 1/4" - 5500', '3/4 1/4', '5500 frig'],
     },
     {
       id: 'mat-combo-6000',
-      name: 'Cañería Instalación Completa 6.000 FG (5/8" - 1/4")',
+      name: 'Kit Cañería Armada 6.000 FG (5/8" y 1/4" + aisl. + cable + mang.)',
       category: CATALOG_CATEGORIES.COMBOS,
       unit: 'metro',
       costPrice: calculateArmoredPipeCost(p, '6000'),
       netPrice: calculateArmoredPipePrice(p, '6000'),
-      keywords: ['6000', '6.000', 'cañeria 6000', 'caño 6000'],
+      keywords: ['kit cañeria 6000', 'kit cañeria armada (5/8" y 1/4" - 6000', 'cañeria 6000', '5/8" - 1/4" - 6000', '5/8 1/4', '6000 frig'],
     },
     {
       id: 'mat-combo-8000',
-      name: 'Cañería Instalación Completa 8.000 FG (5/8" - 1/8")',
+      name: 'Kit Cañería Armada 8.000 FG (5/8" y 3/8" + aisl. + cable + mang.)',
       category: CATALOG_CATEGORIES.COMBOS,
       unit: 'metro',
       costPrice: calculateArmoredPipeCost(p, '8000'),
       netPrice: calculateArmoredPipePrice(p, '8000'),
-      keywords: ['8000', '8.000', 'cañeria 8000', 'caño 8000'],
+      keywords: ['kit cañeria 8000', 'kit cañeria armada (5/8" y 3/8" - 8000', 'cañeria 8000', '5/8" - 3/8" - 8000', '5/8 3/8', '8000 frig'],
     },
     {
       id: 'mat-combo-12000',
-      name: 'Cañería Instalación Completa 12.000 a 18.000 FG (3/8" - 3/4")',
+      name: 'Kit Cañería Armada 12.000 a 18.000 FG (3/4" y 3/8" + aisl. + cable + mang.)',
       category: CATALOG_CATEGORIES.COMBOS,
       unit: 'metro',
       costPrice: calculateArmoredPipeCost(p, '12000_18000'),
       netPrice: calculateArmoredPipePrice(p, '12000_18000'),
-      keywords: ['12000', '18000', '12.000', '18.000', 'cañeria 12000', 'cañeria 18000', '3/8 3/4'],
+      keywords: ['kit cañeria 12000', 'cañeria 12000', 'cañeria 18000', '3/8 3/4', '3/4 3/8', '12000 a 18000'],
     },
 
     // --- CAÑOS DE COBRE ---
-    { id: 'cop-1-4', name: 'Caño de Cobre 1/4"', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '1/4'), keywords: ['1/4', 'cobre 1/4'] },
-    { id: 'cop-3-8', name: 'Caño de Cobre 3/8"', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '3/8'), keywords: ['3/8', 'cobre 3/8'] },
-    { id: 'cop-1-2', name: 'Caño de Cobre 1/2"', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '1/2'), keywords: ['1/2', 'cobre 1/2'] },
-    { id: 'cop-5-8', name: 'Caño de Cobre 5/8"', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '5/8'), keywords: ['5/8', 'cobre 5/8'] },
-    { id: 'cop-3-4', name: 'Caño de Cobre 3/4"', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '3/4'), keywords: ['3/4', 'cobre 3/4'] },
-    { id: 'cop-7-8', name: 'Caño de Cobre 7/8"', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '7/8'), keywords: ['7/8', 'cobre 7/8'] },
+    { id: 'cop-1-4', name: 'Caño de Cobre 1/4"', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '1/4'), keywords: ['cobre 1/4', 'caño 1/4'] },
+    { id: 'cop-3-8', name: 'Caño de Cobre 3/8"', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '3/8'), keywords: ['cobre 3/8', 'caño 3/8'] },
+    { id: 'cop-1-2', name: 'Caño de Cobre 1/2"', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '1/2'), keywords: ['cobre 1/2', 'caño 1/2'] },
+    { id: 'cop-5-8', name: 'Caño de Cobre 5/8"', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '5/8'), keywords: ['cobre 5/8', 'caño 5/8'] },
+    { id: 'cop-3-4', name: 'Caño de Cobre 3/4"', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '3/4'), keywords: ['cobre 3/4', 'caño 3/4'] },
+    { id: 'cop-7-8', name: 'Caño de Cobre 7/8"', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '7/8'), keywords: ['cobre 7/8', 'caño 7/8'] },
     { id: 'cop-1-1-8', name: 'Caño de Cobre 1" 1/8', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '1 1/8'), keywords: ['1 1/8', '1" 1/8', 'cobre 1 1/8'] },
     { id: 'cop-1-1-4', name: 'Caño de Cobre 1" 1/4', category: CATALOG_CATEGORIES.COPPER_PIPES, unit: 'metro', netPrice: calculateCopperPipePrice(p, '1 1/4'), keywords: ['1 1/4', '1" 1/4', 'cobre 1 1/4'] },
 
@@ -521,31 +587,49 @@ export function applyInflationAdjustment(params, percentage) {
   return p;
 }
 
+function normalizeSearchText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/(\d)\.(\d{3})/g, '$1$2')
+    .trim();
+}
+
 /**
  * Busca el precio neto sugerido en base a la descripción del ítem ingresado.
+ * Prioriza coincidencia exacta y palabras clave de mayor longitud/especificidad.
  * @param {string} description - Texto ingresado por el técnico o admin
  * @param {Array} [catalog] - Catálogo dinámico opcional (o OFFICIAL_MATERIALS_CATALOG por defecto)
  * @returns {object|null} Objeto { unit_price, matched_name } o null
  */
 export function findSuggestedPrice(description, catalog = OFFICIAL_MATERIALS_CATALOG) {
   if (!description || typeof description !== 'string') return null;
-  const clean = description.toLowerCase().trim();
+  const clean = normalizeSearchText(description);
   const cat = catalog || OFFICIAL_MATERIALS_CATALOG;
 
   // 1. Coincidencia exacta de nombre
-  const exact = cat.find((m) => m.name.toLowerCase() === clean);
+  const exact = cat.find((m) => normalizeSearchText(m.name) === clean);
   if (exact) return { unit_price: exact.netPrice, matched_name: exact.name };
 
-  // 2. Coincidencia por palabras clave
+  // 2. Coincidencia por palabras clave (elige la palabra clave más específica / larga)
+  let bestMatch = null;
+  let bestLen = 0;
   for (const item of cat) {
-    if (item.keywords && item.keywords.some((k) => clean.includes(k.toLowerCase()))) {
-      return { unit_price: item.netPrice, matched_name: item.name };
+    if (!item.keywords) continue;
+    for (const kw of item.keywords) {
+      const kClean = normalizeSearchText(kw);
+      if (clean.includes(kClean) && kClean.length > bestLen) {
+        bestLen = kClean.length;
+        bestMatch = item;
+      }
     }
   }
+  if (bestMatch) return { unit_price: bestMatch.netPrice, matched_name: bestMatch.name };
 
   // 3. Coincidencia difusa de subcadena
   for (const item of cat) {
-    const itemClean = item.name.toLowerCase();
+    const itemClean = normalizeSearchText(item.name);
     if (clean.includes(itemClean) || itemClean.includes(clean)) {
       return { unit_price: item.netPrice, matched_name: item.name };
     }
@@ -559,14 +643,32 @@ export function findSuggestedPrice(description, catalog = OFFICIAL_MATERIALS_CAT
  * @param {string} capacityKey - '3000' | '4500' | '5500' | '6000' | '8000' | '12000_18000'
  * @param {object} quantities - Cantidades ingresadas por el usuario
  * @param {object} [combosByCapacity] - Combos dinámicos opcionales
- * @returns {object} Detalle de ítems, subtotal neto, IVA y total con IVA
+ * @param {object} [pipeOptions] - { mode: 'kit' | 'separate', gasPipe, liquidPipe }
+ * @param {object} [params] - Parámetros vivos para recalcular desglose personalizado
+ * @returns {object} Detalle de ítems, desglose de cañería, subtotal neto, IVA y total con IVA
  */
-export function calculateComboBudget(capacityKey, quantities = {}, combosByCapacity = INSTALLATION_COMBOS_BY_CAPACITY) {
+export function calculateComboBudget(
+  capacityKey,
+  quantities = {},
+  combosByCapacity = INSTALLATION_COMBOS_BY_CAPACITY,
+  pipeOptions = null,
+  params = null
+) {
   const combos = combosByCapacity || INSTALLATION_COMBOS_BY_CAPACITY;
   const combo = combos[capacityKey] || combos['3000'];
   const items = combo.items;
+  const effectiveParams = params || DEFAULT_PRICING_PARAMETERS;
+  const pipeMode = pipeOptions?.mode === 'separate' ? 'separate' : 'kit';
+
+  const breakdown = calculateArmoredPipeBreakdown(effectiveParams, capacityKey, {
+    gasPipe: pipeOptions?.gasPipe,
+    liquidPipe: pipeOptions?.liquidPipe,
+  });
 
   const pipeMetersQty = quantities.pipeMeters !== undefined ? Number(quantities.pipeMeters) : 3;
+  const pipeGasMetersQty = quantities.pipeGasMeters !== undefined ? Number(quantities.pipeGasMeters) : pipeMetersQty;
+  const pipeLiquidMetersQty = quantities.pipeLiquidMeters !== undefined ? Number(quantities.pipeLiquidMeters) : pipeMetersQty;
+  const pipeAccessoryMetersQty = quantities.pipeAccessoryMeters !== undefined ? Number(quantities.pipeAccessoryMeters) : pipeMetersQty;
   const bracketsQty = quantities.brackets !== undefined ? Number(quantities.brackets) : 1;
   const bracketLegsQty = quantities.bracketLegs !== undefined ? Number(quantities.bracketLegs) : 1;
   const floorLegsQty = quantities.floorLegs !== undefined ? Number(quantities.floorLegs) : 0;
@@ -574,62 +676,106 @@ export function calculateComboBudget(capacityKey, quantities = {}, combosByCapac
   const installationLaborQty = quantities.installationLabor !== undefined ? Number(quantities.installationLabor) : 1;
   const uninstallationQty = quantities.uninstallation !== undefined ? Number(quantities.uninstallation) : 0;
 
-  const lineItems = [
-    {
+  const pipeLines = [];
+  if (pipeMode === 'separate') {
+    if (breakdown.gasPipeSize !== 'none') {
+      pipeLines.push({
+        key: 'pipeGas',
+        qtyKey: 'pipeGasMeters',
+        label: `Caño de Cobre ${breakdown.gasPipeSize}" + Aislación ${breakdown.gasPipeSize}" (c/desp. y GM)`,
+        unit: 'metro',
+        unitPrice: breakdown.gasLineSalePrice,
+        quantity: pipeGasMetersQty,
+        subtotalNeto: roundCurrency(pipeGasMetersQty * breakdown.gasLineSalePrice),
+      });
+    }
+    if (breakdown.liquidPipeSize !== 'none') {
+      pipeLines.push({
+        key: 'pipeLiquid',
+        qtyKey: 'pipeLiquidMeters',
+        label: `Caño de Cobre ${breakdown.liquidPipeSize}" + Aislación ${breakdown.liquidPipeSize}" (c/desp. y GM)`,
+        unit: 'metro',
+        unitPrice: breakdown.liquidLineSalePrice,
+        quantity: pipeLiquidMetersQty,
+        subtotalNeto: roundCurrency(pipeLiquidMetersQty * breakdown.liquidLineSalePrice),
+      });
+    }
+    pipeLines.push({
+      key: 'pipeAccessories',
+      qtyKey: 'pipeAccessoryMeters',
+      label: `Cable (${breakdown.cableType}), Manguera (${breakdown.hoseSize}") y Cintas (c/desp. y GM)`,
+      unit: 'metro',
+      unitPrice: breakdown.accessoriesSalePrice,
+      quantity: pipeAccessoryMetersQty,
+      subtotalNeto: roundCurrency(pipeAccessoryMetersQty * breakdown.accessoriesSalePrice),
+    });
+  } else {
+    pipeLines.push({
       key: 'pipeMeter',
-      label: items.pipeMeter.label,
-      unit: items.pipeMeter.unit,
-      unitPrice: items.pipeMeter.price,
+      qtyKey: 'pipeMeters',
+      label: `Kit Cañería Armada (${breakdown.specLabel} + aisl. + cable + mang.)`,
+      unit: 'metro',
+      unitPrice: breakdown.salePrice,
       quantity: pipeMetersQty,
-      subtotalNeto: pipeMetersQty * items.pipeMeter.price,
-    },
+      subtotalNeto: roundCurrency(pipeMetersQty * breakdown.salePrice),
+    });
+  }
+
+  const lineItems = [
+    ...pipeLines,
     {
       key: 'bracket',
+      qtyKey: 'brackets',
       label: items.bracket.label,
       unit: items.bracket.unit,
       unitPrice: items.bracket.price,
       quantity: bracketsQty,
-      subtotalNeto: bracketsQty * items.bracket.price,
+      subtotalNeto: roundCurrency(bracketsQty * items.bracket.price),
     },
     {
       key: 'bracketLegs',
+      qtyKey: 'bracketLegs',
       label: items.bracketLegs.label,
       unit: items.bracketLegs.unit,
       unitPrice: items.bracketLegs.price,
       quantity: bracketLegsQty,
-      subtotalNeto: bracketLegsQty * items.bracketLegs.price,
+      subtotalNeto: roundCurrency(bracketLegsQty * items.bracketLegs.price),
     },
     {
       key: 'floorLegs',
+      qtyKey: 'floorLegs',
       label: items.floorLegs.label,
       unit: items.floorLegs.unit,
       unitPrice: items.floorLegs.price,
       quantity: floorLegsQty,
-      subtotalNeto: floorLegsQty * items.floorLegs.price,
+      subtotalNeto: roundCurrency(floorLegsQty * items.floorLegs.price),
     },
     {
       key: 'fixingKit',
+      qtyKey: 'fixingKits',
       label: items.fixingKit.label,
       unit: items.fixingKit.unit,
       unitPrice: items.fixingKit.price,
       quantity: fixingKitsQty,
-      subtotalNeto: fixingKitsQty * items.fixingKit.price,
+      subtotalNeto: roundCurrency(fixingKitsQty * items.fixingKit.price),
     },
     {
       key: 'installationLabor',
+      qtyKey: 'installationLabor',
       label: items.installationLabor.label,
       unit: items.installationLabor.unit,
       unitPrice: items.installationLabor.price,
       quantity: installationLaborQty,
-      subtotalNeto: installationLaborQty * items.installationLabor.price,
+      subtotalNeto: roundCurrency(installationLaborQty * items.installationLabor.price),
     },
     {
       key: 'uninstallationLabor',
+      qtyKey: 'uninstallation',
       label: items.uninstallationLabor.label,
       unit: items.uninstallationLabor.unit,
       unitPrice: items.uninstallationLabor.price,
       quantity: uninstallationQty,
-      subtotalNeto: uninstallationQty * items.uninstallationLabor.price,
+      subtotalNeto: roundCurrency(uninstallationQty * items.uninstallationLabor.price),
     },
   ];
 
@@ -640,7 +786,9 @@ export function calculateComboBudget(capacityKey, quantities = {}, combosByCapac
   return {
     capacityKey,
     capacityLabel: combo.label,
-    pipeSpecs: combo.pipeSpecs,
+    pipeSpecs: breakdown.specLabel,
+    pipeMode,
+    pipeBreakdown: breakdown,
     lineItems,
     subtotalNeto,
     ivaAmount,

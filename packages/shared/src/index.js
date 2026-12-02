@@ -50,10 +50,13 @@ export {
 // Catálogo Oficial y Motor Dinámico de Costos e Inflación (Hoja 1 de Walter - Administración)
 export {
   INSTALLATION_COMBOS_BY_CAPACITY,
+  ARMORED_PIPE_SIZE_OPTIONS,
+  CAPACITY_PIPE_CONFIG,
   CATALOG_CATEGORIES,
   OFFICIAL_MATERIALS_CATALOG,
   DEFAULT_PRICING_PARAMETERS,
   calculateCopperPipePrice,
+  calculateArmoredPipeBreakdown,
   calculateArmoredPipeCost,
   calculateArmoredPipePrice,
   calculateLaborPrice,
