@@ -334,6 +334,14 @@
     box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6) !important;
   }
 
+  .dark .leaflet-popup-close-button {
+    color: #94a3b8 !important;
+  }
+
+  .dark .leaflet-popup-close-button:hover {
+    color: #ffffff !important;
+  }
+
   .dark .leaflet-control-attribution {
     background: rgba(15, 23, 42, 0.75) !important;
     color: #94a3b8 !important;

@@ -710,10 +710,10 @@ export default function FleetRadarMap() {
         </div>
       </div>
 
-      {/* 2. Cuerpo Master-Detail (Desktop: 35% Lista, 65% Mapa) */}
+      {/* 2. Cuerpo Master-Detail (Desktop: ~42% Lista, ~58% Mapa) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 min-h-[580px]">
-        {/* Columna Izquierda: Panel de Control y Búsqueda (35% -> col-span-4 / 5) */}
-        <div className="lg:col-span-4 xl:col-span-4 border-r border-gray-200 dark:border-slate-800 flex flex-col bg-white dark:bg-slate-900">
+        {/* Columna Izquierda: Panel de Control y Búsqueda */}
+        <div className="lg:col-span-5 xl:col-span-5 border-b lg:border-b-0 lg:border-r border-gray-200 dark:border-slate-800 flex flex-col bg-white dark:bg-slate-900">
           {/* Barra de Filtros y Búsqueda Instantánea */}
           <div className="p-3.5 border-b border-gray-100 dark:border-slate-800 space-y-2.5 bg-gray-50/30 dark:bg-slate-900/50">
             {/* Buscador de Doble Criterio */}
@@ -864,11 +864,11 @@ export default function FleetRadarMap() {
 
                     {/* Información del técnico y su ruta */}
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-start justify-between gap-1.5 mb-1.5">
-                        <span className="font-bold text-xs text-gray-900 dark:text-white truncate">
+                      <div className="space-y-1 mb-1.5">
+                        <div className="font-bold text-xs text-gray-900 dark:text-white leading-snug break-words">
                           {tech.name}
-                        </span>
-                        <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                        </div>
+                        <div className="flex items-center gap-1 flex-wrap">
                           {order && (
                             <span
                               className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0 ${badgeClass}`}
@@ -895,15 +895,15 @@ export default function FleetRadarMap() {
                       {/* Relación Técnico -> Destino */}
                       {order ? (
                         <div className="space-y-0.5">
-                          <p className="text-[11px] font-medium text-gray-800 dark:text-gray-200 truncate flex items-center gap-1">
-                            <ArrowRight size={10} strokeWidth={1.75} className="text-brand-500 shrink-0 inline" />
-                            <span className="font-semibold">{clientName || 'Cliente'}</span>
-                            {destinationDesc && (
-                              <span className="text-gray-400 dark:text-gray-500 truncate text-[10px]">
-                                ({destinationDesc})
-                              </span>
-                            )}
+                          <p className="text-[11px] font-medium text-gray-800 dark:text-gray-200 flex items-start gap-1 leading-snug">
+                            <ArrowRight size={10} strokeWidth={1.75} className="text-brand-500 shrink-0 mt-1" />
+                            <span className="font-semibold break-words">{clientName || 'Cliente'}</span>
                           </p>
+                          {destinationDesc && (
+                            <p className="text-[10px] text-gray-500 dark:text-slate-400 pl-3.5 leading-snug break-words">
+                              {destinationDesc}
+                            </p>
+                          )}
                           <div className="flex items-center gap-1.5 flex-wrap text-[10px] text-gray-400 font-mono">
                             <span>#{order.order_number || order.id?.slice(0, 8)}</span>
                             {tech.distanceMeters !== null ? (
@@ -972,8 +972,8 @@ export default function FleetRadarMap() {
           </div>
         </div>
 
-        {/* Columna Derecha: Mapa Interactivo Leaflet (65% -> col-span-8) */}
-        <div className="lg:col-span-8 xl:col-span-8 relative min-h-[420px] lg:min-h-full bg-slate-100 dark:bg-slate-950">
+        {/* Columna Derecha: Mapa Interactivo Leaflet */}
+        <div className="lg:col-span-7 xl:col-span-7 relative min-h-[420px] lg:min-h-full bg-slate-100 dark:bg-slate-950">
           <MapContainer
             center={DEFAULT_MAP_CENTER}
             zoom={DEFAULT_MAP_ZOOM}
@@ -1024,27 +1024,27 @@ export default function FleetRadarMap() {
                     >
                       <Popup className="custom-popup">
                         <div className="text-xs p-1 space-y-1">
-                          <p className="font-bold text-gray-900">{tech.name}</p>
-                          <p className="text-gray-500 text-[10px]">{tech.phone || 'Sin teléfono'}</p>
+                          <p className="font-bold text-gray-900 dark:text-white">{tech.name}</p>
+                          <p className="text-gray-500 dark:text-slate-300 text-[10px]">{tech.phone || 'Sin teléfono'}</p>
                           {tech.shift?.status === 'active' ? (
-                            <p className="text-[10px] text-emerald-600 font-semibold font-mono tabular-nums">
+                            <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold font-mono tabular-nums">
                               En Jornada (Ingreso: {formatShiftTime(tech.shift.check_in_at)} hs)
                             </p>
                           ) : tech.shift?.status === 'completed' ? (
-                            <p className="text-[10px] text-slate-500 font-medium font-mono tabular-nums">
+                            <p className="text-[10px] text-slate-500 dark:text-slate-300 font-medium font-mono tabular-nums">
                               Jornada finalizada ({formatShiftTime(tech.shift.check_in_at)} - {formatShiftTime(tech.shift.check_out_at)} hs)
                             </p>
                           ) : (
-                            <p className="text-[10px] text-amber-600 font-semibold">
+                            <p className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">
                               Sin iniciar jornada hoy
                             </p>
                           )}
                           {tech.activeOrder ? (
-                            <p className="text-[11px] text-brand-600 font-medium">
+                            <p className="text-[11px] text-brand-600 dark:text-sky-400 font-medium">
                               Destino: {tech.activeOrder.client?.name || 'Cliente'}
                             </p>
                           ) : (
-                            <p className="text-[10px] text-gray-400">Sin orden activa</p>
+                            <p className="text-[10px] text-gray-400 dark:text-slate-400">Sin orden activa</p>
                           )}
                         </div>
                       </Popup>
@@ -1068,13 +1068,13 @@ export default function FleetRadarMap() {
                     >
                       <Popup className="custom-popup">
                         <div className="text-xs p-1 space-y-1">
-                          <p className="font-bold text-gray-900">
+                          <p className="font-bold text-gray-900 dark:text-white">
                             {tech.activeOrder?.client?.name || 'Destino'}
                           </p>
-                          <p className="text-gray-500 text-[10px]">
+                          <p className="text-gray-500 dark:text-slate-300 text-[10px]">
                             {tech.locationInfo?.address || 'Dirección registrada'}
                           </p>
-                          <p className="text-[11px] text-indigo-600 font-medium">
+                          <p className="text-[11px] text-indigo-600 dark:text-indigo-300 font-medium">
                             Asignado: {tech.name}
                           </p>
                         </div>
