@@ -2,8 +2,9 @@ import { useEffect, useState, useMemo } from 'react';
 import {
   DollarSign, Check, AlertCircle, Calculator, BookOpen, Package,
   Search, Copy, CheckCheck, RefreshCw, Layers, ShieldCheck, ArrowRight,
-  Sliders, Save, RotateCcw, Wrench, Lock
+  Sliders, Save, RotateCcw, Wrench, Lock, Plus, Edit3, Trash2, Eye, EyeOff, X
 } from 'lucide-react';
+import Swal from 'sweetalert2';
 import { supabase } from '@4s-clima/shared/supabase';
 import { formatCurrency, formatDate } from '@4s-clima/shared/utils';
 import { useAdminAuth } from '../App';
@@ -12,6 +13,7 @@ import {
   ARMORED_PIPE_SIZE_OPTIONS,
   CAPACITY_PIPE_CONFIG,
   CATALOG_CATEGORIES,
+  EXTRA_CATALOG_CATEGORY_SUGGESTIONS,
   OFFICIAL_MATERIALS_CATALOG,
   DEFAULT_PRICING_PARAMETERS,
   buildCombosByCapacity,
@@ -20,7 +22,8 @@ import {
   calculateArmoredPipePrice,
   calculateLaborPrice,
   calculateUninstallationPrice,
-  calculateComboBudget
+  calculateComboBudget,
+  roundCurrency
 } from '@4s-clima/shared';
 
 /**
@@ -34,6 +37,7 @@ import {
 export default function ExtrasPage() {
   const { profile } = useAdminAuth();
   const isOwner = profile?.role === 'owner';
+  const isAdmin = profile?.role === 'admin' || profile?.role === 'owner';
 
   const [activeTab, setActiveTab] = useState('cotizador'); // 'cotizador' | 'catalogo' | 'parametros' | 'reportados'
 
@@ -68,6 +72,22 @@ export default function ExtrasPage() {
   // --- Estado para Pestaña 2: Catálogo de Materiales ---
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
+  const [catalogOverrides, setCatalogOverrides] = useState([]);
+  const [catalogSchemaMissing, setCatalogSchemaMissing] = useState(false);
+  const [showHiddenCatalog, setShowHiddenCatalog] = useState(false);
+  const [isMaterialModalOpen, setIsMaterialModalOpen] = useState(false);
+  const [editingCatalogItem, setEditingCatalogItem] = useState(null);
+  const [isSavingMaterial, setIsSavingMaterial] = useState(false);
+  const [materialForm, setMaterialForm] = useState({
+    name: '',
+    category: CATALOG_CATEGORIES.SPECIAL,
+    customCategory: '',
+    unit: 'unidad',
+    costPrice: '',
+    netPrice: '',
+    keywordsText: '',
+    showToTechnicians: true,
+  });
 
   // --- Estado para Pestaña 4: Extras Reportados en OTs ---
   const [extras, setExtras] = useState([]);
@@ -109,7 +129,31 @@ export default function ExtrasPage() {
       }
     }
     fetchRemoteParams();
+    fetchCatalogMaterials();
   }, [isOwner]);
+
+  async function fetchCatalogMaterials() {
+    try {
+      const { data, error } = await supabase
+        .from('catalog_materials')
+        .select('*')
+        .order('name', { ascending: true });
+
+      if (error) {
+        if (error.code === '42P01' || error.message?.includes('catalog_materials')) {
+          setCatalogSchemaMissing(true);
+        } else {
+          console.warn('Error fetching catalog_materials:', error.message);
+        }
+        return;
+      }
+
+      setCatalogSchemaMissing(false);
+      setCatalogOverrides(data || []);
+    } catch (err) {
+      console.warn('Error in fetchCatalogMaterials:', err);
+    }
+  }
 
   useEffect(() => {
     loadExtras();
@@ -193,8 +237,20 @@ export default function ExtrasPage() {
   }, [pricingParams]);
 
   const dynamicCatalog = useMemo(() => {
-    return buildMaterialsCatalog(pricingParams);
-  }, [pricingParams]);
+    return buildMaterialsCatalog(pricingParams, catalogOverrides, { includeHidden: showHiddenCatalog });
+  }, [pricingParams, catalogOverrides, showHiddenCatalog]);
+
+  const hiddenCatalogCount = useMemo(() => {
+    return catalogOverrides.filter((r) => r.active === false).length;
+  }, [catalogOverrides]);
+
+  const availableCategories = useMemo(() => {
+    const set = new Set(EXTRA_CATALOG_CATEGORY_SUGGESTIONS);
+    dynamicCatalog.forEach((item) => {
+      if (item.category) set.add(item.category);
+    });
+    return Array.from(set);
+  }, [dynamicCatalog]);
 
   // Cálculo en vivo del presupuesto (Hoja RESUMEN + selector/desglose de caños)
   const budget = useMemo(() => {
@@ -301,6 +357,217 @@ export default function ExtrasPage() {
       return matchCategory && matchSearch;
     });
   }, [dynamicCatalog, searchTerm, selectedCategory]);
+
+  // --- Handlers CRUD para Pestaña 2: Catálogo Completo ---
+  const openCreateMaterialModal = () => {
+    setEditingCatalogItem(null);
+    setMaterialForm({
+      name: '',
+      category: CATALOG_CATEGORIES.SPECIAL,
+      customCategory: '',
+      unit: 'unidad',
+      costPrice: '',
+      netPrice: '',
+      keywordsText: '',
+      showToTechnicians: true,
+    });
+    setIsMaterialModalOpen(true);
+  };
+
+  const openEditMaterialModal = (item) => {
+    const isPresetCategory = EXTRA_CATALOG_CATEGORY_SUGGESTIONS.includes(item.category);
+    setEditingCatalogItem(item);
+    setMaterialForm({
+      name: item.name || '',
+      category: isPresetCategory ? item.category : '__custom__',
+      customCategory: isPresetCategory ? '' : (item.category || ''),
+      unit: item.unit || 'unidad',
+      costPrice: item.costPrice !== undefined && item.costPrice !== null ? String(item.costPrice) : '0',
+      netPrice: item.netPrice !== undefined && item.netPrice !== null ? String(item.netPrice) : '0',
+      keywordsText: Array.isArray(item.keywords) ? item.keywords.join(', ') : '',
+      showToTechnicians: item.showToTechnicians !== false,
+    });
+    setIsMaterialModalOpen(true);
+  };
+
+  const handleSaveMaterial = async (e) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    const cleanName = materialForm.name.trim();
+    if (!cleanName) {
+      Swal.fire('Falta nombre', 'Ingresá el nombre o descripción del material.', 'warning');
+      return;
+    }
+
+    const resolvedCategory =
+      materialForm.category === '__custom__'
+        ? (materialForm.customCategory.trim() || CATALOG_CATEGORIES.SPECIAL)
+        : (materialForm.category || CATALOG_CATEGORIES.SPECIAL);
+
+    const costPrice = roundCurrency(Math.max(0, parseFloat(materialForm.costPrice) || 0));
+    const netPrice = roundCurrency(Math.max(0, parseFloat(materialForm.netPrice) || 0));
+    const parsedKeywords = materialForm.keywordsText
+      .split(',')
+      .map((k) => k.trim().toLowerCase())
+      .filter(Boolean);
+    const keywords = parsedKeywords.length > 0 ? parsedKeywords : [cleanName.toLowerCase()];
+
+    const payload = {
+      name: cleanName,
+      category: resolvedCategory,
+      unit: materialForm.unit || 'unidad',
+      cost_price: costPrice,
+      net_price: netPrice,
+      keywords,
+      show_to_technicians: Boolean(materialForm.showToTechnicians),
+      active: true,
+    };
+
+    setIsSavingMaterial(true);
+    try {
+      let queryError = null;
+      if (editingCatalogItem?.baseItemId) {
+        const { error } = await supabase
+          .from('catalog_materials')
+          .upsert(
+            { ...payload, base_item_id: editingCatalogItem.baseItemId, created_by: profile?.id || null },
+            { onConflict: 'base_item_id' }
+          );
+        queryError = error;
+      } else if (editingCatalogItem?.dbId) {
+        const { error } = await supabase
+          .from('catalog_materials')
+          .update(payload)
+          .eq('id', editingCatalogItem.dbId);
+        queryError = error;
+      } else {
+        const { error } = await supabase
+          .from('catalog_materials')
+          .insert({ ...payload, created_by: profile?.id || null });
+        queryError = error;
+      }
+
+      if (queryError) throw queryError;
+
+      await fetchCatalogMaterials();
+      setIsMaterialModalOpen(false);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: editingCatalogItem ? 'Material actualizado' : 'Material agregado al catálogo',
+        showConfirmButton: false,
+        timer: 2200,
+      });
+    } catch (err) {
+      if (err.code === '42P01' || err.message?.includes('catalog_materials')) {
+        Swal.fire(
+          'Falta migración en Supabase',
+          'Ejecutá el script 044_catalog_materials.sql en el SQL Editor de Supabase para guardar cambios del catálogo.',
+          'warning'
+        );
+      } else {
+        Swal.fire('Error', 'No se pudo guardar el material: ' + (err.message || err), 'error');
+      }
+    } finally {
+      setIsSavingMaterial(false);
+    }
+  };
+
+  const handleDeleteCatalogItem = async (item) => {
+    if (!isAdmin) return;
+    const isBase = Boolean(item.baseItemId);
+    const res = await Swal.fire({
+      title: isBase ? '¿Ocultar ítem base del catálogo?' : '¿Eliminar material del catálogo?',
+      text: isBase
+        ? `"${item.name}" dejará de mostrarse en el Catálogo, Presupuestos y app de técnicos (podés restaurarlo luego desde "Ver ocultos").`
+        : `"${item.name}" se eliminará permanentemente del catálogo.`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: isBase ? 'Sí, ocultar' : 'Sí, eliminar',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#e11d48',
+    });
+    if (!res.isConfirmed) return;
+
+    try {
+      if (item.isCustom && item.dbId) {
+        const { error } = await supabase
+          .from('catalog_materials')
+          .delete()
+          .eq('id', item.dbId);
+        if (error) throw error;
+      } else if (item.baseItemId) {
+        const { error } = await supabase
+          .from('catalog_materials')
+          .upsert(
+            {
+              base_item_id: item.baseItemId,
+              name: item.name,
+              category: item.category,
+              unit: item.unit,
+              cost_price: roundCurrency(Number(item.costPrice) || 0),
+              net_price: roundCurrency(Number(item.netPrice) || 0),
+              keywords: Array.isArray(item.keywords) ? item.keywords : [],
+              show_to_technicians: false,
+              active: false,
+            },
+            { onConflict: 'base_item_id' }
+          );
+        if (error) throw error;
+      }
+
+      await fetchCatalogMaterials();
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: isBase ? 'Ítem ocultado del catálogo' : 'Material eliminado',
+        showConfirmButton: false,
+        timer: 2000,
+      });
+    } catch (err) {
+      if (err.code === '42P01' || err.message?.includes('catalog_materials')) {
+        Swal.fire(
+          'Falta migración en Supabase',
+          'Ejecutá 044_catalog_materials.sql en el SQL Editor de Supabase para habilitar la edición del catálogo.',
+          'warning'
+        );
+      } else {
+        Swal.fire('Error', 'No se pudo eliminar: ' + (err.message || err), 'error');
+      }
+    }
+  };
+
+  const handleRestoreCatalogItem = async (item) => {
+    if (!isAdmin || !item.dbId) return;
+    try {
+      if (item.baseItemId) {
+        const { error } = await supabase
+          .from('catalog_materials')
+          .delete()
+          .eq('id', item.dbId);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase
+          .from('catalog_materials')
+          .update({ active: true })
+          .eq('id', item.dbId);
+        if (error) throw error;
+      }
+      await fetchCatalogMaterials();
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: item.baseItemId ? 'Ítem restaurado a cálculo base' : 'Material restaurado',
+        showConfirmButton: false,
+        timer: 2000,
+      });
+    } catch (err) {
+      Swal.fire('Error', 'No se pudo restaurar: ' + (err.message || err), 'error');
+    }
+  };
 
   // --- Handlers para el Motor de Parámetros ---
   const handleSaveParameters = async () => {
@@ -745,8 +1012,17 @@ export default function ExtrasPage() {
       {/* ========================================================================= */}
       {activeTab === 'catalogo' && (
         <div className="space-y-4 animate-fade-in">
-          {/* Barra de Filtros */}
-          <div className="card p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+          {catalogSchemaMissing && (
+            <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+              <AlertCircle size={16} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <strong>Base de datos pendiente:</strong> Ejecutá la migración <code className="font-mono font-bold">044_catalog_materials.sql</code> en el SQL Editor de Supabase para poder guardar nuevos materiales especiales, ediciones y eliminaciones en el catálogo.
+              </div>
+            </div>
+          )}
+
+          {/* Barra de Filtros y Acciones */}
+          <div className="card p-4 flex flex-col lg:flex-row lg:items-center gap-3">
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
               <input
@@ -763,16 +1039,38 @@ export default function ExtrasPage() {
               className="px-3 py-2 bg-gray-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-xl text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500"
             >
               <option value="all">Todas las Categorías ({dynamicCatalog.length})</option>
-              {Object.values(CATALOG_CATEGORIES).map((cat) => (
+              {availableCategories.map((cat) => (
                 <option key={cat} value={cat}>{cat}</option>
               ))}
             </select>
-            {!isOwner && (
-              <div className="flex items-center gap-1.5 px-3 py-2 bg-gray-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-xl text-xs font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap">
-                <Lock size={13} className="text-amber-500 shrink-0" />
-                <span>Precios de catálogo fijados por Dirección</span>
-              </div>
-            )}
+
+            <div className="flex items-center gap-2 flex-wrap">
+              {hiddenCatalogCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowHiddenCatalog((prev) => !prev)}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors ${
+                    showHiddenCatalog
+                      ? 'bg-slate-800 text-white border-slate-800 dark:bg-slate-200 dark:text-slate-900'
+                      : 'bg-gray-50 dark:bg-slate-900 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-slate-700 hover:bg-gray-100'
+                  }`}
+                >
+                  {showHiddenCatalog ? <EyeOff size={14} /> : <Eye size={14} />}
+                  <span>{showHiddenCatalog ? 'Ocultar eliminados' : `Ver ocultos (${hiddenCatalogCount})`}</span>
+                </button>
+              )}
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={openCreateMaterialModal}
+                  className="btn-primary text-xs px-3.5 py-2 flex items-center gap-1.5 shadow-xs whitespace-nowrap"
+                >
+                  <Plus size={15} />
+                  <span>Agregar Material / Especial</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Tabla de Catálogo Oficial */}
@@ -784,9 +1082,11 @@ export default function ExtrasPage() {
                     <th>Categoría</th>
                     <th>Material / Servicio</th>
                     <th>Unidad</th>
+                    <th className="text-right">Costo (Neto)</th>
                     <th className="text-right">Precio Neto (Sin IVA)</th>
                     <th className="text-right">IVA (21%)</th>
                     <th className="text-right">Precio Final c/IVA</th>
+                    {isAdmin && <th className="text-right">Acciones</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -795,17 +1095,40 @@ export default function ExtrasPage() {
                     const total = Number((item.netPrice + iva).toFixed(2));
 
                     return (
-                      <tr key={item.id}>
+                      <tr key={item.id} className={item.isHidden ? 'opacity-60 bg-gray-50 dark:bg-slate-900/50' : ''}>
                         <td>
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 dark:bg-slate-800 dark:text-gray-300">
-                            {item.category}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-gray-100 text-gray-700 dark:bg-slate-800 dark:text-gray-300">
+                              {item.category}
+                            </span>
+                            {item.isCustom && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-brand-100 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300 border border-brand-200 dark:border-brand-800">
+                                Especial
+                              </span>
+                            )}
+                            {item.isCustomized && !item.isHidden && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                                Editado
+                              </span>
+                            )}
+                            {item.isHidden && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                                Oculto
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="font-medium text-gray-900 dark:text-white text-sm">
-                          {item.name}
+                          <div>{item.name}</div>
+                          {item.showToTechnicians === false && (
+                            <span className="text-[10px] text-gray-400">Solo Administración (no visible al técnico)</span>
+                          )}
                         </td>
                         <td className="text-xs text-gray-500 uppercase font-mono">
                           {item.unit}
+                        </td>
+                        <td className="text-right font-mono text-xs text-gray-600 dark:text-gray-400">
+                          {formatCurrency(item.costPrice ?? item.netPrice)}
                         </td>
                         <td className="text-right font-mono text-sm font-semibold text-gray-900 dark:text-white">
                           {formatCurrency(item.netPrice)}
@@ -816,12 +1139,58 @@ export default function ExtrasPage() {
                         <td className="text-right font-mono text-sm font-bold text-emerald-600 dark:text-emerald-400">
                           {formatCurrency(total)}
                         </td>
+                        {isAdmin && (
+                          <td className="text-right">
+                            <div className="inline-flex items-center justify-end gap-1">
+                              {item.isHidden ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRestoreCatalogItem(item)}
+                                  className="px-2 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-1"
+                                  title="Restaurar en el catálogo"
+                                >
+                                  <RotateCcw size={12} />
+                                  <span>Restaurar</span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditMaterialModal(item)}
+                                    className="p-1.5 rounded-lg text-gray-500 hover:text-brand-600 hover:bg-brand-50 dark:text-gray-400 dark:hover:bg-brand-950/40 transition-colors"
+                                    title="Editar material / precio"
+                                  >
+                                    <Edit3 size={15} />
+                                  </button>
+                                  {item.isCustomized && item.dbId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRestoreCatalogItem(item)}
+                                      className="p-1.5 rounded-lg text-gray-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 transition-colors"
+                                      title="Restaurar fórmula/precio base original"
+                                    >
+                                      <RotateCcw size={14} />
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteCatalogItem(item)}
+                                    className="p-1.5 rounded-lg text-gray-500 hover:text-rose-600 hover:bg-rose-50 dark:text-gray-400 dark:hover:bg-rose-950/40 transition-colors"
+                                    title={item.baseItemId ? 'Ocultar del catálogo' : 'Eliminar material'}
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
                   {filteredCatalog.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="text-center py-8 text-gray-400">
+                      <td colSpan={isAdmin ? 8 : 7} className="text-center py-8 text-gray-400">
                         No se encontraron ítems en el catálogo con los filtros aplicados.
                       </td>
                     </tr>
@@ -1486,6 +1855,195 @@ export default function ExtrasPage() {
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Agregar / Editar Material en Catálogo Completo */}
+      {isMaterialModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-elevated w-full max-w-lg max-h-[90vh] overflow-hidden flex flex-col border border-gray-200 dark:border-slate-700 animate-slide-up">
+            <div className="px-6 py-4 border-b border-gray-100 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-gray-900 dark:text-white">
+                  {editingCatalogItem ? 'Editar Material del Catálogo' : 'Nuevo Material / Especial'}
+                </h2>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Se sincroniza con Presupuestos y sugerencias rápidas para Técnicos
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsMaterialModalOpen(false)}
+                className="p-2 hover:bg-gray-100 dark:hover:bg-slate-800 rounded-full text-gray-500"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveMaterial} className="p-6 space-y-4 overflow-y-auto">
+              <div>
+                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wide mb-1">
+                  Nombre / Descripción del Material *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={materialForm.name}
+                  onChange={(e) => setMaterialForm({ ...materialForm, name: e.target.value })}
+                  placeholder="Ej: Bomba de condensado Mini Orange, Gas R410A, Reja aluminio..."
+                  className="input text-sm w-full"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wide mb-1">
+                    Categoría
+                  </label>
+                  <select
+                    value={materialForm.category}
+                    onChange={(e) => setMaterialForm({ ...materialForm, category: e.target.value })}
+                    className="select text-sm w-full"
+                  >
+                    {availableCategories.map((cat) => (
+                      <option key={cat} value={cat}>{cat}</option>
+                    ))}
+                    <option value="__custom__">+ Escribir categoría nueva...</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wide mb-1">
+                    Unidad
+                  </label>
+                  <select
+                    value={materialForm.unit}
+                    onChange={(e) => setMaterialForm({ ...materialForm, unit: e.target.value })}
+                    className="select text-sm w-full"
+                  >
+                    <option value="unidad">Unidad</option>
+                    <option value="metro">Metro (m)</option>
+                    <option value="kg">Kilogramo (kg)</option>
+                    <option value="litro">Litro (L)</option>
+                    <option value="hora">Hora (h)</option>
+                    <option value="rollo">Rollo</option>
+                    <option value="kit">Kit</option>
+                  </select>
+                </div>
+              </div>
+
+              {materialForm.category === '__custom__' && (
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wide mb-1">
+                    Nombre de Categoría Personalizada *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={materialForm.customCategory}
+                    onChange={(e) => setMaterialForm({ ...materialForm, customCategory: e.target.value })}
+                    placeholder="Ej: Accesorios VRF / Zingería"
+                    className="input text-sm w-full"
+                  />
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wide mb-1">
+                    Costo Compra Neto ($)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={materialForm.costPrice}
+                    onChange={(e) => setMaterialForm({ ...materialForm, costPrice: e.target.value })}
+                    placeholder="0"
+                    className="input text-sm font-mono w-full"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
+                      Precio Venta Neto ($)
+                    </label>
+                    {Number(materialForm.costPrice) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMaterialForm((prev) => ({
+                            ...prev,
+                            netPrice: String(roundCurrency((parseFloat(prev.costPrice) || 0) * 1.4)),
+                          }))
+                        }
+                        className="text-[10px] font-bold text-brand-600 dark:text-brand-400 hover:underline"
+                      >
+                        Aplicar +40%
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={materialForm.netPrice}
+                    onChange={(e) => setMaterialForm({ ...materialForm, netPrice: e.target.value })}
+                    placeholder="0"
+                    className="input text-sm font-mono w-full"
+                  />
+                  <span className="text-[11px] text-gray-500 mt-1 block font-mono">
+                    Final c/IVA (21%): {formatCurrency((parseFloat(materialForm.netPrice) || 0) * 1.21)}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wide mb-1">
+                  Palabras Clave de Búsqueda (Opcional, separadas por coma)
+                </label>
+                <input
+                  type="text"
+                  value={materialForm.keywordsText}
+                  onChange={(e) => setMaterialForm({ ...materialForm, keywordsText: e.target.value })}
+                  placeholder="Ej: bomba condensado, mini orange, desague"
+                  className="input text-xs w-full"
+                />
+              </div>
+
+              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-gray-50 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={materialForm.showToTechnicians}
+                  onChange={(e) => setMaterialForm({ ...materialForm, showToTechnicians: e.target.checked })}
+                  className="w-4 h-4 rounded border-gray-300 text-brand-600 focus:ring-brand-500"
+                />
+                <span className="text-xs font-medium text-gray-700 dark:text-gray-300">
+                  Mostrar este material en las opciones rápidas del Técnico (sin precios)
+                </span>
+              </label>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-gray-100 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setIsMaterialModalOpen(false)}
+                  disabled={isSavingMaterial}
+                  className="btn-secondary text-xs px-4 py-2"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingMaterial}
+                  className="btn-primary text-xs px-4 py-2 flex items-center gap-1.5"
+                >
+                  <Save size={14} />
+                  {isSavingMaterial ? 'Guardando...' : editingCatalogItem ? 'Guardar Cambios' : 'Agregar al Catálogo'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

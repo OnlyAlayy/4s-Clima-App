@@ -117,6 +117,119 @@ export function getTechnicalMaterialChips(capacityKey = '3000') {
       label: 'Desinstalación',
       desc: `Desinstalación ${combo.label} (50% M.O.)`,
       unit: 'unidad',
+      baseItemId: `mo-des-${capacityKey === '12000_18000' ? '12000' : capacityKey}`,
     },
   ];
+}
+
+function sizeToSlug(size = '') {
+  return String(size).trim().replace(/"/g, '').replace(/\s+/g, '-').replace(/\//g, '-');
+}
+
+/**
+ * Devuelve chips de instalación por capacidad aplicando personalizaciones/ocultamientos del catálogo (sin precios).
+ */
+export function getFilteredTechnicalMaterialChips(capacityKey = '3000', remoteCatalogRows = []) {
+  const combo = TECHNICAL_COMBOS_BY_CAPACITY[capacityKey] || TECHNICAL_COMBOS_BY_CAPACITY['3000'];
+  const capSlug = capacityKey === '12000_18000' ? '12000' : capacityKey;
+  const bracketIdMap = {
+    'Ménsula 42cm': 'men-42',
+    'Ménsula 52cm': 'men-52',
+    'Ménsula 62cm': 'men-62',
+    'Ménsula 82cm': 'men-82',
+  };
+  const baseChips = [
+    {
+      label: `Kit Cañería (${combo.pipeSpecs})`,
+      desc: `Kit Cañería Armada (${combo.pipeSpecs} - ${combo.label})`,
+      unit: 'metro',
+      baseItemId: `mat-combo-${capSlug}`,
+    },
+    {
+      label: `Caño ${combo.gasPipe}" solo`,
+      desc: `Caño de Cobre ${combo.gasPipe}"`,
+      unit: 'metro',
+      baseItemId: `cop-${sizeToSlug(combo.gasPipe)}`,
+    },
+    {
+      label: `Caño ${combo.liquidPipe}" solo`,
+      desc: `Caño de Cobre ${combo.liquidPipe}"`,
+      unit: 'metro',
+      baseItemId: `cop-${sizeToSlug(combo.liquidPipe)}`,
+    },
+    {
+      label: combo.bracketLabel,
+      desc: combo.bracketLabel,
+      unit: 'unidad',
+      baseItemId: bracketIdMap[combo.bracketLabel] || 'men-42',
+    },
+    {
+      label: 'Patas Ménsula',
+      desc: 'Patas Ménsula',
+      unit: 'unidad',
+      baseItemId: 'pat-men',
+    },
+    {
+      label: combo.floorLegsLabel,
+      desc: combo.floorLegsLabel,
+      unit: 'unidad',
+      baseItemId: capacityKey === '12000_18000' ? 'pat-pis-5tr' : 'pat-pis',
+    },
+    {
+      label: 'Kit Fijación',
+      desc: 'Kit Fijación (Tarugos y Bulones)',
+      unit: 'unidad',
+      baseItemId: 'kit-fij',
+    },
+    {
+      label: 'M.O. Instalación',
+      desc: `Mano de Obra Instalación ${combo.label}`,
+      unit: 'unidad',
+      baseItemId: `mo-ins-${capSlug}`,
+    },
+    {
+      label: 'Desinstalación',
+      desc: `Desinstalación ${combo.label} (50% M.O.)`,
+      unit: 'unidad',
+      baseItemId: `mo-des-${capSlug}`,
+    },
+  ];
+
+  const ovMap = new Map();
+  (remoteCatalogRows || []).forEach((row) => {
+    if (row?.base_item_id) ovMap.set(row.base_item_id, row);
+  });
+
+  return baseChips.reduce((acc, chip) => {
+    const ov = ovMap.get(chip.baseItemId);
+    if (ov && (ov.active === false || ov.show_to_technicians === false)) {
+      return acc;
+    }
+    if (ov) {
+      acc.push({
+        label: ov.name || chip.label,
+        desc: ov.name || chip.desc,
+        unit: ov.unit || chip.unit,
+      });
+    } else {
+      acc.push({ label: chip.label, desc: chip.desc, unit: chip.unit });
+    }
+    return acc;
+  }, []);
+}
+
+/**
+ * Devuelve los materiales especiales o editados visibles para el técnico (sin precios ni costos).
+ */
+export function getTechnicianSpecialCatalogItems(remoteCatalogRows = []) {
+  if (!Array.isArray(remoteCatalogRows)) return [];
+  return remoteCatalogRows
+    .filter((row) => row && row.active !== false && row.show_to_technicians !== false && !row.base_item_id)
+    .map((row) => ({
+      id: row.id,
+      name: row.name,
+      category: row.category || 'Materiales Especiales / Otros',
+      unit: row.unit || 'unidad',
+      keywords: Array.isArray(row.keywords) ? row.keywords : [],
+    }));
 }

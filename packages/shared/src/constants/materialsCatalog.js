@@ -20,7 +20,16 @@ export const CATALOG_CATEGORIES = {
   CABLES_TAPES: 'Cables y Cintas',
   BRACKETS_FIXINGS: 'Ménsulas y Soportes',
   LABOR: 'Mano de Obra Instalación / Desinstalación',
+  SPECIAL: 'Materiales Especiales / Otros',
 };
+
+export const EXTRA_CATALOG_CATEGORY_SUGGESTIONS = [
+  ...Object.values(CATALOG_CATEGORIES),
+  'Gases Refrigerantes',
+  'Eléctricos y Control',
+  'Conductos, Rejas y Difusores',
+  'Bombas y Drenaje',
+];
 
 /**
  * Parámetros maestros oficiales por defecto (Hoja 1 - SEP 26)
@@ -395,10 +404,17 @@ export function buildCombosByCapacity(params = DEFAULT_PRICING_PARAMETERS) {
 export const INSTALLATION_COMBOS_BY_CAPACITY = buildCombosByCapacity(DEFAULT_PRICING_PARAMETERS);
 
 /**
- * Construye dinámicamente el catálogo completo de insumos y mano de obra.
+ * Construye dinámicamente el catálogo completo de insumos y mano de obra,
+ * fusionando los overrides y materiales especiales guardados en `catalog_materials`.
  */
-export function buildMaterialsCatalog(params = DEFAULT_PRICING_PARAMETERS) {
+export function buildMaterialsCatalog(
+  params = DEFAULT_PRICING_PARAMETERS,
+  catalogOverrides = [],
+  options = {}
+) {
   const p = params || DEFAULT_PRICING_PARAMETERS;
+  const { includeHidden = false } = options || {};
+  const overridesList = Array.isArray(catalogOverrides) ? catalogOverrides : [];
   const items = [
     // --- COMBOS POR FRIGORÍAS ---
     {
@@ -524,11 +540,77 @@ export function buildMaterialsCatalog(params = DEFAULT_PRICING_PARAMETERS) {
     { id: 'mo-des-12000', name: 'Desinstalación 12.000 a 18.000 FG (50% M.O.)', category: CATALOG_CATEGORIES.LABOR, unit: 'unidad', costPrice: roundCurrency((p.baseLabor['12000_18000'] || 0) * 0.5), netPrice: calculateUninstallationPrice(p, '12000_18000'), keywords: ['desinstalacion 12000', 'desinstalacion 18000', 'desinstalación 12000', 'desinstalación 18000'] },
   ];
 
-  // Los insumos individuales usan su precio de lista de proveedor como costPrice base
-  return items.map((item) => ({
-    ...item,
-    costPrice: item.costPrice !== undefined ? item.costPrice : roundCurrency(item.netPrice || 0),
-  }));
+  // Mapear overrides sobre ítems base (nombre, unidad, categoría, precios o visibilidad)
+  const overrideByBaseId = new Map();
+  overridesList.forEach((ov) => {
+    if (ov?.base_item_id) {
+      overrideByBaseId.set(ov.base_item_id, ov);
+    }
+  });
+
+  const mergedBaseItems = items.reduce((acc, item) => {
+    const defaultCost = item.costPrice !== undefined ? item.costPrice : roundCurrency(item.netPrice || 0);
+    const ov = overrideByBaseId.get(item.id);
+    const isHidden = ov ? ov.active === false : false;
+
+    if (isHidden && !includeHidden) {
+      return acc;
+    }
+
+    if (ov) {
+      acc.push({
+        ...item,
+        dbId: ov.id,
+        baseItemId: item.id,
+        isCustom: false,
+        isCustomized: true,
+        isHidden,
+        name: ov.name || item.name,
+        category: ov.category || item.category,
+        unit: ov.unit || item.unit,
+        costPrice: ov.cost_price !== undefined && ov.cost_price !== null
+          ? roundCurrency(Number(ov.cost_price) || 0)
+          : defaultCost,
+        netPrice: ov.net_price !== undefined && ov.net_price !== null
+          ? roundCurrency(Number(ov.net_price) || 0)
+          : item.netPrice,
+        keywords: Array.isArray(ov.keywords) && ov.keywords.length > 0 ? ov.keywords : item.keywords,
+        showToTechnicians: ov.show_to_technicians !== false,
+      });
+    } else {
+      acc.push({
+        ...item,
+        baseItemId: item.id,
+        isCustom: false,
+        isCustomized: false,
+        isHidden: false,
+        costPrice: defaultCost,
+        showToTechnicians: true,
+      });
+    }
+    return acc;
+  }, []);
+
+  // Agregar materiales especiales / personalizados (sin base_item_id)
+  const customItems = overridesList
+    .filter((row) => row && !row.base_item_id && (row.active !== false || includeHidden))
+    .map((row) => ({
+      id: `custom-${row.id}`,
+      dbId: row.id,
+      baseItemId: null,
+      isCustom: true,
+      isCustomized: false,
+      isHidden: row.active === false,
+      name: row.name,
+      category: row.category || CATALOG_CATEGORIES.SPECIAL,
+      unit: row.unit || 'unidad',
+      costPrice: roundCurrency(Number(row.cost_price) || 0),
+      netPrice: roundCurrency(Number(row.net_price) || 0),
+      keywords: Array.isArray(row.keywords) ? row.keywords : [],
+      showToTechnicians: row.show_to_technicians !== false,
+    }));
+
+  return [...mergedBaseItems, ...customItems];
 }
 
 /**

@@ -6,7 +6,12 @@ import {
 } from 'lucide-react';
 import { supabase } from '@4s-clima/shared/supabase';
 import { formatCurrency, formatDate, roundCurrency } from '@4s-clima/shared/utils';
-import { findSuggestedPrice } from '@4s-clima/shared';
+import {
+  DEFAULT_PRICING_PARAMETERS,
+  OFFICIAL_MATERIALS_CATALOG,
+  buildMaterialsCatalog,
+  findSuggestedPrice,
+} from '@4s-clima/shared';
 import { generateReceiptPDF, generateAccountStatementPDF, openAndDownloadPDF } from '../services/pdfService';
 import { generateArcaInvoicePDF } from '../services/arcaInvoicePdf';
 import { saveAndDownloadBlob } from '../services/downloadHelper';
@@ -15,6 +20,7 @@ import Swal from 'sweetalert2';
 export default function FinancesPage() {
   const [orders, setOrders] = useState([]);
   const [allCompletedOrders, setAllCompletedOrders] = useState([]);
+  const [dynamicCatalog, setDynamicCatalog] = useState(OFFICIAL_MATERIALS_CATALOG);
   const [isLoading, setIsLoading] = useState(true);
   const [filter, setFilter] = useState('unbilled'); // 'unbilled' | 'pending' | 'paid' | 'accounts' | 'vouchers' | 'all'
   const [vouchers, setVouchers] = useState([]);
@@ -54,6 +60,23 @@ export default function FinancesPage() {
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentNotes, setPaymentNotes] = useState('');
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
+
+  useEffect(() => {
+    // Cargar catálogo completo vivo (parámetros + materiales especiales) para auto-tasación
+    (async () => {
+      try {
+        const [paramsRes, catRes] = await Promise.all([
+          supabase.from('pricing_parameters').select('parameters').eq('id', 'default').maybeSingle(),
+          supabase.from('catalog_materials').select('*').order('name', { ascending: true }),
+        ]);
+        const p = paramsRes.data?.parameters || DEFAULT_PRICING_PARAMETERS;
+        const ov = !catRes.error && catRes.data ? catRes.data : [];
+        setDynamicCatalog(buildMaterialsCatalog(p, ov));
+      } catch (e) {
+        // fallback al catálogo base
+      }
+    })();
+  }, []);
 
   useEffect(() => {
     // Al cambiar la pestaña principal, limpiamos selección
@@ -347,7 +370,7 @@ export default function FinancesPage() {
       if (e.unit_price && Number(e.unit_price) > 0) {
         initialPrices[e.id] = Number(e.unit_price);
       } else {
-        const suggested = findSuggestedPrice(e.description);
+        const suggested = findSuggestedPrice(e.description, dynamicCatalog);
         initialPrices[e.id] = suggested ? suggested.unit_price : 0;
       }
     });
@@ -377,7 +400,7 @@ export default function FinancesPage() {
       if (e.unit_price && Number(e.unit_price) > 0) {
         initialPrices[e.id] = Number(e.unit_price);
       } else {
-        const suggested = findSuggestedPrice(e.description);
+        const suggested = findSuggestedPrice(e.description, dynamicCatalog);
         initialPrices[e.id] = suggested ? suggested.unit_price : 0;
       }
     });
@@ -2244,7 +2267,7 @@ export default function FinancesPage() {
 
                     <div className="bg-gray-50 dark:bg-slate-800/60 rounded-xl p-3 space-y-2.5 border border-gray-200 dark:border-slate-700/80">
                       {activeExtras.map(e => {
-                        const suggested = findSuggestedPrice(e.description);
+                        const suggested = findSuggestedPrice(e.description, dynamicCatalog);
                         const currentPrice = extraPrices[e.id] !== undefined ? extraPrices[e.id] : (e.unit_price || '');
                         const lineTotal = (parseFloat(e.quantity) || 1) * (parseFloat(currentPrice) || 0);
 

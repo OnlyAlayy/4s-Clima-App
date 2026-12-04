@@ -1,12 +1,18 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Plus, Package, Trash2 } from 'lucide-react';
+import { ArrowLeft, Plus, Package, Trash2, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useWorkOrderStore } from '../stores/workOrderStore';
 import { supabase } from '@4s-clima/shared/supabase';
 import { db } from '../services/offlineDb';
-import { TECHNICAL_CAPACITY_OPTIONS, getTechnicalMaterialChips } from '@4s-clima/shared';
+import {
+  TECHNICAL_CAPACITY_OPTIONS,
+  getFilteredTechnicalMaterialChips,
+  getTechnicianSpecialCatalogItems,
+} from '@4s-clima/shared/constants/technicalMaterials';
 import ConfirmModal from '../components/ConfirmModal';
+
+const TECH_CATALOG_CACHE_KEY = '4s_tech_catalog_materials';
 
 const UNIT_OPTIONS = [
   { value: 'unidad', label: 'Unidad' },
@@ -28,6 +34,8 @@ export default function ExtrasPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [selectedCapacity, setSelectedCapacity] = useState('3000');
   const [deletingExtraId, setDeletingExtraId] = useState(null);
+  const [remoteCatalogRows, setRemoteCatalogRows] = useState([]);
+  const [catalogSearch, setCatalogSearch] = useState('');
   const isSurveyOrder = Boolean(
     currentOrder?.is_survey_only ||
     currentOrder?.type === 'survey' ||
@@ -36,6 +44,30 @@ export default function ExtrasPage() {
     currentOrder?.type === 'relevamiento' ||
     currentOrder?.type === 'evaluacion'
   );
+
+  useEffect(() => {
+    try {
+      const cached = localStorage.getItem(TECH_CATALOG_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) setRemoteCatalogRows(parsed);
+      }
+    } catch (e) { }
+
+    if (navigator.onLine) {
+      supabase
+        .rpc('get_technician_catalog_materials')
+        .then(({ data, error }) => {
+          if (!error && Array.isArray(data)) {
+            setRemoteCatalogRows(data);
+            try {
+              localStorage.setItem(TECH_CATALOG_CACHE_KEY, JSON.stringify(data));
+            } catch (e) { }
+          }
+        })
+        .catch(() => {});
+    }
+  }, []);
 
   useEffect(() => {
     if (currentOrder && currentOrder.extras) {
@@ -182,7 +214,7 @@ export default function ExtrasPage() {
 
           {/* Chips de Materiales Estándar */}
           <div className="flex flex-wrap gap-1.5 pt-1">
-            {getTechnicalMaterialChips(selectedCapacity).map((chip) => (
+            {getFilteredTechnicalMaterialChips(selectedCapacity, remoteCatalogRows).map((chip) => (
               <button
                 key={chip.desc}
                 type="button"
@@ -202,6 +234,66 @@ export default function ExtrasPage() {
               </button>
             ))}
           </div>
+
+          {/* Catálogo de Materiales Especiales agregados por Administración (sin precios) */}
+          {(() => {
+            const specialItems = getTechnicianSpecialCatalogItems(remoteCatalogRows);
+            if (specialItems.length === 0) return null;
+            const q = catalogSearch.trim().toLowerCase();
+            const filteredSpecial = q
+              ? specialItems.filter(
+                  (it) =>
+                    it.name.toLowerCase().includes(q) ||
+                    it.category.toLowerCase().includes(q) ||
+                    it.keywords.some((k) => String(k).toLowerCase().includes(q))
+                )
+              : specialItems;
+            return (
+              <div className="pt-3 mt-2 border-t border-gray-200/80 dark:border-slate-700/80 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] uppercase font-bold text-brand-600 dark:text-brand-400 tracking-wider">
+                    Materiales Especiales / Catálogo ({specialItems.length})
+                  </span>
+                </div>
+                {specialItems.length > 6 && (
+                  <div className="relative">
+                    <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <input
+                      type="text"
+                      value={catalogSearch}
+                      onChange={(e) => setCatalogSearch(e.target.value)}
+                      placeholder="Buscar material especial..."
+                      className="w-full pl-7 pr-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-gray-900 dark:text-white focus:outline-hidden focus:ring-1 focus:ring-brand-500"
+                    />
+                  </div>
+                )}
+                <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
+                  {filteredSpecial.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setDescription(item.name);
+                        setUnit(item.unit || 'unidad');
+                        const qtyInput = document.getElementById('extra-quantity-input');
+                        if (qtyInput) qtyInput.focus();
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-all text-left
+                        ${description === item.name
+                          ? 'bg-brand-50 dark:bg-brand-900/30 border-brand-500 text-brand-700 dark:text-brand-300 font-bold'
+                          : 'bg-white dark:bg-slate-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-slate-700 hover:border-brand-300'
+                        }`}
+                    >
+                      {item.name}
+                    </button>
+                  ))}
+                  {filteredSpecial.length === 0 && (
+                    <span className="text-[11px] text-gray-400 italic">Sin coincidencias</span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Formulario de Carga */}

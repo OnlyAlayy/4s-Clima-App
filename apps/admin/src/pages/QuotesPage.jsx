@@ -14,6 +14,7 @@ import {
   WORK_ORDER_TYPE_LABELS,
   DEFAULT_PRICING_PARAMETERS,
   buildMaterialsCatalog,
+  findSuggestedPrice,
 } from '@4s-clima/shared';
 import { generateQuotePDF, openAndDownloadPDF } from '../services/pdfService';
 import { useAdminAuth } from '../App';
@@ -138,6 +139,7 @@ export default function QuotesPage() {
   const [clients, setClients] = useState([]);
   const [leads, setLeads] = useState([]);
   const [pricingParams, setPricingParams] = useState(DEFAULT_PRICING_PARAMETERS);
+  const [catalogOverrides, setCatalogOverrides] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Filtros
@@ -218,7 +220,7 @@ export default function QuotesPage() {
   const loadData = async () => {
     setIsLoading(true);
     try {
-      const [quotesRes, clientsRes, leadsRes, paramsRes] = await Promise.all([
+      const [quotesRes, clientsRes, leadsRes, paramsRes, catalogRes] = await Promise.all([
         supabase
           .from('quotes')
           .select(`
@@ -242,12 +244,17 @@ export default function QuotesPage() {
           .select('parameters')
           .eq('id', 'default')
           .maybeSingle(),
+        supabase
+          .from('catalog_materials')
+          .select('*')
+          .order('name', { ascending: true }),
       ]);
 
       if (quotesRes.data) setQuotes(quotesRes.data);
       if (clientsRes.data) setClients(clientsRes.data);
       if (leadsRes.data) setLeads(leadsRes.data);
       if (paramsRes.data?.parameters) setPricingParams(paramsRes.data.parameters);
+      if (catalogRes && !catalogRes.error && catalogRes.data) setCatalogOverrides(catalogRes.data);
     } catch (err) {
       console.error('Error al cargar datos de cotizaciones:', err);
       Swal.fire('Error', 'No se pudieron cargar los presupuestos.', 'error');
@@ -256,10 +263,10 @@ export default function QuotesPage() {
     }
   };
 
-  // Catálogo Extras vivo desde parámetros de Supabase
+  // Catálogo Extras vivo desde parámetros + materiales especiales de Supabase
   const catalogItems = useMemo(() => {
-    return buildMaterialsCatalog(pricingParams);
-  }, [pricingParams]);
+    return buildMaterialsCatalog(pricingParams, catalogOverrides);
+  }, [pricingParams, catalogOverrides]);
 
   // Pre-cargar materiales relevados cuando se ingresa desde una OT (?fromOrder=<id>)
   useEffect(() => {
@@ -312,8 +319,9 @@ export default function QuotesPage() {
 
         const mappedItems = (srcOrder.extras || []).map((ext, idx) => {
           const desc = (ext.description || '').trim();
+          const suggested = findSuggestedPrice(desc, catalogItems);
           const match = catalogItems.find(
-            (ci) => ci.name.toLowerCase() === desc.toLowerCase()
+            (ci) => ci.name.toLowerCase() === desc.toLowerCase() || (suggested && ci.name === suggested.matched_name)
           );
           const qty = Number(ext.quantity) || 1;
           const costPrice = Number(ext.cost_price) > 0
@@ -321,6 +329,8 @@ export default function QuotesPage() {
             : (match ? roundCurrency(Number(match.costPrice) || 0) : '');
           const unitPrice = Number(ext.unit_price) > 0
             ? Number(ext.unit_price)
+            : match && Number(match.netPrice) > 0
+            ? roundCurrency(Number(match.netPrice))
             : costPrice !== '' && Number(costPrice) > 0
             ? roundCurrency(Number(costPrice) * 1.4)
             : '';
