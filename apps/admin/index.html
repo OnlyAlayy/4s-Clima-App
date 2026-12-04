@@ -12,6 +12,28 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     
     <title>4S Clima — Panel de Gestión</title>
+    <script>
+      (function () {
+        var key = '4s_chunk_reload_at';
+        window.addEventListener(
+          'error',
+          function (e) {
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+            var target = e && e.target;
+            if (target && target.tagName === 'SCRIPT' && target.src && target.src.indexOf('/assets/') !== -1) {
+              try {
+                var last = Number(sessionStorage.getItem(key) || 0);
+                if (Date.now() - last > 15000) {
+                  sessionStorage.setItem(key, String(Date.now()));
+                  window.location.reload();
+                }
+              } catch (_) {}
+            }
+          },
+          true
+        );
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
