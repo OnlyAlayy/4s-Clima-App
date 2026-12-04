@@ -28,6 +28,14 @@ export default function ExtrasPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [selectedCapacity, setSelectedCapacity] = useState('3000');
   const [deletingExtraId, setDeletingExtraId] = useState(null);
+  const isSurveyOrder = Boolean(
+    currentOrder?.is_survey_only ||
+    currentOrder?.type === 'survey' ||
+    currentOrder?.type === 'diagnostic' ||
+    currentOrder?.type === 'technical_visit' ||
+    currentOrder?.type === 'relevamiento' ||
+    currentOrder?.type === 'evaluacion'
+  );
 
   useEffect(() => {
     if (currentOrder && currentOrder.extras) {
@@ -129,8 +137,14 @@ export default function ExtrasPage() {
             <ArrowLeft size={20} className="text-gray-700 dark:text-gray-300" />
           </button>
           <div className="flex-1">
-            <h1 className="text-lg font-bold text-slate-900 dark:text-white">Relevamiento de Materiales</h1>
-            <p className="text-xs text-gray-500 dark:text-gray-400">Registrar insumos utilizados para cotización de Administración</p>
+            <h1 className="text-lg font-bold text-slate-900 dark:text-white">
+              {isSurveyOrder ? 'Materiales Necesarios' : 'Relevamiento de Materiales'}
+            </h1>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              {isSurveyOrder
+                ? 'Anotá los materiales e insumos necesarios para la obra y envialos a Administración'
+                : 'Anotá los materiales e insumos utilizados o necesarios para enviar a Administración'}
+            </p>
           </div>
         </div>
       </div>
@@ -140,7 +154,7 @@ export default function ExtrasPage() {
         <div className="card p-4 space-y-3 bg-gradient-to-br from-slate-50 to-white dark:from-slate-900 dark:to-slate-800/80 border-slate-200 dark:border-slate-700">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-              Materiales Rápidos de Instalación
+              Materiales Rápidos / Frecuentes
             </h2>
             <span className="text-[10px] text-gray-400 font-medium">Toque para autocompletar</span>
           </div>
@@ -195,12 +209,12 @@ export default function ExtrasPage() {
           <form onSubmit={handleAddExtra} className="space-y-4">
             <div>
               <label className="block text-xs font-medium text-gray-500 mb-1">
-                Descripción del repuesto / material
+                Descripción del material / insumo
               </label>
               <input
                 type="text"
                 className="input"
-                placeholder="Ej: Metros de Caño, Gas R410A, Ménsula..."
+                placeholder="Ej: Metros de caño, cable, aislación, gas R410A, ménsula..."
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 required

@@ -19,6 +19,7 @@ export const WORK_ORDER_TYPES = {
   CORRECTIVE: 'corrective',
   INSTALLATION: 'installation',
   OBRA: 'obra',
+  SURVEY: 'survey',
 };
 
 /** Estados de un ítem del checklist */
@@ -88,11 +89,13 @@ export const WORK_ORDER_TYPE_LABELS = {
   [WORK_ORDER_TYPES.CORRECTIVE]: 'Correctivo',
   [WORK_ORDER_TYPES.INSTALLATION]: 'Instalación',
   [WORK_ORDER_TYPES.OBRA]: 'Obra',
-  obra: 'Obra',
+  [WORK_ORDER_TYPES.SURVEY]: 'Relevamiento / Visita Técnica',
   OBRA: 'Obra',
-  preventive: 'Preventivo',
-  corrective: 'Correctivo',
-  installation: 'Instalación',
+  SURVEY: 'Relevamiento / Visita Técnica',
+  diagnostic: 'Relevamiento / Diagnóstico',
+  technical_visit: 'Visita Técnica',
+  relevamiento: 'Relevamiento',
+  evaluacion: 'Evaluación Técnica',
 };
 
 /** Labels legibles para los tipos de equipo */

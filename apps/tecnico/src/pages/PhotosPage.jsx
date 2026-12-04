@@ -686,7 +686,7 @@ export default function PhotosPage({ step: propStep }) {
                     Solo relevamiento / Diagnóstico (Sin intervención final)
                   </span>
                   <span className="text-xs text-gray-500 dark:text-gray-400 mt-1 block leading-relaxed">
-                    Activá esta opción si la visita fue únicamente de inspección o cotización previa y aún no se ejecutó la reparación o instalación en el equipo. Las fotos del después pasarán a ser opcionales.
+                    Activá esta opción si la visita fue únicamente de relevamiento técnico o evaluación previa y aún no se ejecutó la reparación o instalación en el equipo. Las fotos del después pasarán a ser opcionales.
                   </span>
                 </div>
               </label>

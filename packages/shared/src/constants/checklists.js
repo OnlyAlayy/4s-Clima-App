@@ -175,3 +175,27 @@ export function getChecklistByEquipmentType(equipmentType) {
 
   return CHECKLIST_TEMPLATES[EQUIPMENT_TYPES.SPLIT];
 }
+
+/**
+ * Plantilla para órdenes de Relevamiento / Visita Técnica inicial en obra (chica, mediana o grande).
+ * Pensada para inspeccionar el sitio y relevar materiales necesarios para Administración.
+ */
+export const SURVEY_CHECKLIST_TEMPLATE = {
+  name: 'Relevamiento Técnico en Sitio / Primera Visita de Obra',
+  description: 'Guía de relevamiento inicial de condiciones del lugar y materiales necesarios para Administración.',
+  categories: [
+    {
+      name: 'A. RELEVAMIENTO DEL SITIO Y ENVERGADURA',
+      items: [
+        'Envergadura de la obra o trabajo definida (Chica / Mediana / Grande).',
+        'Ubicación prevista para los equipos definida y con acceso seguro.',
+        'Espacios de ventilación y descarga de aire verificados sin obstrucciones.',
+        'Recorrido y metraje aproximado de cañerías frigoríficas medido.',
+        'Recorrido y pendiente de desagüe de condensado verificados.',
+        'Alimentación eléctrica, tablero y protecciones disponibles verificados.',
+        'Soportes, bases, izaje o permisos de obra/edificio evaluados (si aplica).',
+        'Listado de materiales, repuestos e insumos necesarios anotado para Administración.',
+      ],
+    },
+  ],
+};

@@ -38,6 +38,7 @@ export {
   CHECKLIST_TEMPLATES,
   OFFICIAL_4S_CHECKLIST_TEMPLATES,
   getChecklistByEquipmentType,
+  SURVEY_CHECKLIST_TEMPLATE,
 } from './constants/checklists.js';
 
 // Catálogo Técnico Sanitizado para Técnicos (Sin Precios ni Márgenes)

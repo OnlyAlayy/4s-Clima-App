@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   FileText, Plus, Search, Filter, Download, MessageCircle,
   ArrowRight, CheckCircle2, Clock, XCircle, AlertTriangle,
@@ -130,6 +130,7 @@ const calcItemSubtotal = (quantity, unitPrice, discountPct) => {
 
 export default function QuotesPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { profile } = useAdminAuth();
   const isAdmin = profile?.role === 'admin' || profile?.role === 'owner';
 
@@ -153,6 +154,7 @@ export default function QuotesPage() {
   const [isCatalogDropdownOpen, setIsCatalogDropdownOpen] = useState(false);
   const [globalMarginPct, setGlobalMarginPct] = useState('40');
   const catalogDropdownRef = useRef(null);
+  const prefilledOrderRef = useRef(null);
 
   // Menú flotante de estado comercial en tabla (evita recorte por overflow de tabla)
   const [statusMenuState, setStatusMenuState] = useState(null);
@@ -258,6 +260,98 @@ export default function QuotesPage() {
   const catalogItems = useMemo(() => {
     return buildMaterialsCatalog(pricingParams);
   }, [pricingParams]);
+
+  // Pre-cargar materiales relevados cuando se ingresa desde una OT (?fromOrder=<id>)
+  useEffect(() => {
+    const fromOrderId = searchParams.get('fromOrder');
+    if (!fromOrderId || isLoading || prefilledOrderRef.current === fromOrderId) return;
+    prefilledOrderRef.current = fromOrderId;
+
+    let isCancelled = false;
+    (async () => {
+      try {
+        const { data: srcOrder, error: srcErr } = await supabase
+          .from('work_orders')
+          .select(`
+            id, order_number, type, client_id, observations, indoor_work_notes,
+            client:clients(id, name, cuit, address, contact_phone, contact_email),
+            plant:plants(name, address),
+            extras(id, description, quantity, unit, cost_price, unit_price)
+          `)
+          .eq('id', fromOrderId)
+          .maybeSingle();
+
+        if (isCancelled || srcErr || !srcOrder) return;
+
+        setEditingQuoteId(null);
+        setSourceType(srcOrder.client_id ? 'client' : 'manual');
+        setSelectedClientId(srcOrder.client_id || '');
+        setSelectedLeadId('');
+        setClientName(srcOrder.client?.name || '');
+        setClientEmail(srcOrder.client?.contact_email || '');
+        setClientPhone(srcOrder.client?.contact_phone || '');
+        setClientCuit(srcOrder.client?.cuit || '');
+        setClientAddress(srcOrder.plant?.address || srcOrder.client?.address || '');
+        setClientIvaCondition('Responsable Inscripto');
+        setTemplateType('standard');
+        setDollarReference('');
+        setWorkOrderType(
+          srcOrder.type === 'preventive' || srcOrder.type === 'installation' || srcOrder.type === 'corrective'
+            ? srcOrder.type
+            : 'obra'
+        );
+        setTitle(
+          `Trabajos según relevamiento ${srcOrder.order_number || ''}${srcOrder.plant?.name ? ` · ${srcOrder.plant.name}` : ''}`.trim()
+        );
+        setValidUntil(addDaysArgentina(2));
+        setNotes(srcOrder.indoor_work_notes || srcOrder.observations || '');
+        setIvaRate(21);
+        setCatalogQuery('');
+        setIsCatalogDropdownOpen(false);
+        setGlobalMarginPct('40');
+
+        const mappedItems = (srcOrder.extras || []).map((ext, idx) => {
+          const desc = (ext.description || '').trim();
+          const match = catalogItems.find(
+            (ci) => ci.name.toLowerCase() === desc.toLowerCase()
+          );
+          const qty = Number(ext.quantity) || 1;
+          const costPrice = Number(ext.cost_price) > 0
+            ? Number(ext.cost_price)
+            : (match ? roundCurrency(Number(match.costPrice) || 0) : '');
+          const unitPrice = Number(ext.unit_price) > 0
+            ? Number(ext.unit_price)
+            : costPrice !== '' && Number(costPrice) > 0
+            ? roundCurrency(Number(costPrice) * 1.4)
+            : '';
+          return {
+            id: Date.now() + idx + Math.random(),
+            description: desc,
+            unit: ext.unit || match?.unit || 'unidad',
+            quantity: qty,
+            cost_price: costPrice,
+            unit_price: unitPrice,
+            discount_pct: 0,
+            subtotal: unitPrice !== '' ? calcItemSubtotal(qty, unitPrice, 0) : 0,
+          };
+        });
+
+        setItems(
+          mappedItems.length > 0
+            ? mappedItems
+            : [{ id: 1, description: '', unit: 'unidad', quantity: 1, cost_price: '', unit_price: '', discount_pct: 0, subtotal: 0 }]
+        );
+        setIsModalOpen(true);
+        setSearchParams({}, { replace: true });
+      } catch (err) {
+        console.warn('Error cargando materiales de la orden para presupuestar:', err);
+      }
+    })();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [searchParams, isLoading, catalogItems, setSearchParams]);
 
   const filteredCatalogOptions = useMemo(() => {
     const q = catalogQuery.trim().toLowerCase();

@@ -134,6 +134,11 @@ export default function WorkOrdersKanban({ initialOrders, onOrderUpdated }) {
                                   Obra
                                 </span>
                               )}
+                              {order.type === 'survey' && (
+                                <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+                                  Relevamiento
+                                </span>
+                              )}
                             </div>
                             <span className="text-xs text-gray-400 dark:text-slate-500">{formatDate(order.scheduled_date)}</span>
                           </div>

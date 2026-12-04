@@ -6,8 +6,10 @@ import {
   Wind, Box, Sliders, FileText, MapPin, Tag, Layers
 } from 'lucide-react';
 import { useWorkOrderStore } from '../stores/workOrderStore';
+import { useAuthStore } from '../stores/authStore';
+import { getVisitPhotoProgress } from '../utils/visitPhotos';
 import { CHECKLIST_STATUS, TARGET_UNIT_LABELS } from '@4s-clima/shared/constants';
-import { getChecklistByEquipmentType } from '@4s-clima/shared/constants/checklists';
+import { getChecklistByEquipmentType, SURVEY_CHECKLIST_TEMPLATE } from '@4s-clima/shared/constants/checklists';
 import { supabase } from '@4s-clima/shared/supabase';
 import { db } from '../services/offlineDb';
 import toast from 'react-hot-toast';
@@ -100,15 +102,21 @@ export default function ChecklistPage() {
 
   // ¿El checklist ya fue sellado y enviado?
   const isSubmitted = currentOrder?.checklist_status === 'submitted';
+  const isSurveyOrder = Boolean(
+    currentOrder?.is_survey_only ||
+    currentOrder?.type === 'survey' ||
+    currentOrder?.type === 'diagnostic' ||
+    currentOrder?.type === 'technical_visit' ||
+    currentOrder?.type === 'relevamiento' ||
+    currentOrder?.type === 'evaluacion'
+  );
 
-  // Forzar captura obligatoria de fotos del antes previa al formulario si nunca se registraron
+  // Forzar captura obligatoria de fotos del antes de la jornada actual antes del formulario
   useEffect(() => {
     if (currentOrder && currentOrder.id === id && currentOrder.checklist_status !== 'submitted') {
-      const hasBefore = currentOrder.photos?.some((p) => p.type === 'before');
-      const hasVisits = (currentOrder.visits || []).some((v) => v.ended_at || v.outcome !== 'in_progress');
-      const hasProgress = currentOrder.photos?.some((p) => p.type === 'progress');
-      const isBeforeSatisfied = hasBefore || hasVisits || hasProgress;
-      if (!isBeforeSatisfied) {
+      const currentUserId = useAuthStore.getState().user?.id || null;
+      const { hasBefore } = getVisitPhotoProgress(currentOrder, currentUserId);
+      if (!hasBefore) {
         navigate(`/orden/${id}/fotos-antes`, { replace: true });
       }
     }
@@ -179,6 +187,11 @@ export default function ChecklistPage() {
         }
       }
 
+      // Si es relevamiento / visita técnica sin plantilla explícita, usar ficha de relevamiento en sitio
+      if (!template && isSurveyOrder) {
+        template = SURVEY_CHECKLIST_TEMPLATE;
+      }
+
       // Si aún no hay plantilla, buscar la plantilla activa más reciente creada en el admin
       if (!template) {
         try {
@@ -220,7 +233,7 @@ export default function ChecklistPage() {
               status: null,
               notes: null,
               sort_order: sortOrder++,
-              unit_scope: detectUnitScope(cat.name, itemName),
+              unit_scope: isSurveyOrder && !currentOrder.equipment ? 'general' : detectUnitScope(cat.name, itemName),
             });
           });
         });
@@ -409,7 +422,7 @@ export default function ChecklistPage() {
    */
   const handleSubmitFinal = async () => {
     if (isSubmitted) {
-      navigate(`/orden/${id}/fotos-despues`);
+      navigate(isSurveyOrder ? `/orden/${id}/extras` : `/orden/${id}/fotos-despues`);
       return;
     }
 
@@ -529,7 +542,7 @@ export default function ChecklistPage() {
           },
         });
       }
-      navigate(`/orden/${id}/fotos-despues`);
+      navigate(isSurveyOrder ? `/orden/${id}/extras` : `/orden/${id}/fotos-despues`);
     } catch (error) {
       console.error('Error enviando checklist final:', error);
       toast.error('Error al enviar checklist: ' + error.message);
@@ -550,6 +563,23 @@ export default function ChecklistPage() {
       else if (scope === 'outdoor') outdoor.push(item);
       else general.push(item);
     });
+
+    if (isSurveyOrder && indoor.length === 0 && outdoor.length === 0 && general.length > 0) {
+      return [
+        {
+          id: 'general',
+          scope: 'general',
+          title: 'Relevamiento Técnico en Sitio',
+          subtitle: 'Evaluación inicial de obra (chica, mediana o grande) y requerimientos para Administración',
+          icon: FileText,
+          accent: 'indigo',
+          items: general,
+          notesValue: indoorWorkNotes,
+          notesSetter: setIndoorWorkNotes,
+          notesPlaceholder: 'Anotá medidas, recorridos, envergadura de obra y detalles clave para Administración...',
+        },
+      ];
+    }
 
     return [
       {
@@ -599,7 +629,7 @@ export default function ChecklistPage() {
           ]
         : []),
     ];
-  }, [items, currentOrder, indoorWorkNotes, outdoorWorkNotes]);
+  }, [items, currentOrder, indoorWorkNotes, outdoorWorkNotes, isSurveyOrder]);
 
   // Progreso
   const completed = items.filter((i) => i.status !== null).length;
@@ -637,7 +667,14 @@ export default function ChecklistPage() {
               )}
             </h1>
             <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 flex flex-wrap items-center gap-2 mt-0.5">
-              <span>{currentOrder?.client?.name} — {currentOrder?.equipment?.type}</span>
+              <span>
+                {currentOrder?.client?.name}
+                {currentOrder?.equipment?.type
+                  ? ` — ${currentOrder.equipment.type}`
+                  : isSurveyOrder
+                  ? ' — Relevamiento Técnico'
+                  : ''}
+              </span>
               {currentOrder?.target_unit && (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-brand-50 text-brand-700 dark:bg-brand-900/40 dark:text-brand-300 border border-brand-200 dark:border-brand-800">
                   {TARGET_UNIT_LABELS[currentOrder.target_unit] || currentOrder.target_unit}
@@ -930,10 +967,12 @@ export default function ChecklistPage() {
           {isSubmitted ? (
             /* Modo ya enviado: solo navegación */
             <button
-              onClick={() => navigate(`/orden/${id}/fotos-despues`)}
+              onClick={() => navigate(isSurveyOrder ? `/orden/${id}/extras` : `/orden/${id}/fotos-despues`)}
               className="w-full btn-primary text-base flex items-center justify-center gap-2 py-3"
             >
-              <span>Continuar a Fotos del Después</span>
+              <span>
+                {isSurveyOrder ? 'Continuar a Materiales Necesarios' : 'Continuar a Fotos del Después'}
+              </span>
               <ChevronRight size={18} />
             </button>
           ) : (

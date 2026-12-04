@@ -349,6 +349,7 @@ export default function WorkOrdersPage() {
           <option value={WORK_ORDER_TYPES.CORRECTIVE}>Correctivo</option>
           <option value={WORK_ORDER_TYPES.INSTALLATION}>Instalación</option>
           <option value={WORK_ORDER_TYPES.OBRA}>Obra</option>
+          <option value={WORK_ORDER_TYPES.SURVEY}>Relevamiento / Visita Técnica</option>
         </select>
 
         <select
@@ -433,6 +434,10 @@ export default function WorkOrdersPage() {
                           {order.type === 'obra' ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-md font-bold text-[11px] bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
                               Obra
+                            </span>
+                          ) : order.type === 'survey' ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md font-bold text-[11px] bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+                              Relevamiento
                             </span>
                           ) : (
                             WORK_ORDER_TYPE_LABELS[order.type] || order.type

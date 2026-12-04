@@ -6,7 +6,7 @@ import {
   XCircle, AlertCircle, Edit3, Trash2, Calendar, Hash, Thermometer,
   ChevronDown, ChevronUp, ShieldCheck, Navigation, Wind, Box,
   PauseCircle, AlertTriangle, RotateCcw, History, TrendingUp, DollarSign,
-  Percent, Check
+  Percent, Check, FileText
 } from 'lucide-react';
 import { supabase } from '@4s-clima/shared/supabase';
 import { formatDate, formatDateTime, formatTime, formatCurrency, getStatusLabel, getStatusColor, resolveOrderLocation } from '@4s-clima/shared';
@@ -1784,15 +1784,28 @@ export default function WorkOrderDetailPage() {
 
           {/* Extras / Materiales */}
           <div className="card p-6">
-            <h3 className="text-sm font-bold text-gray-900 dark:text-white uppercase tracking-wider mb-4 flex items-center gap-2">
-              <Package size={16} className="text-brand-500" /> Materiales y Extras
-              {extras.length > 0 && (
-                <span className="text-xs font-medium text-gray-500 dark:text-gray-400 normal-case">
-                  ({extras.length} {extras.length === 1 ? 'ítem' : 'ítems'} · Venta: {formatCurrency(extrasTotal)}
-                  {isAdmin && ` · Costo: ${formatCurrency(materialsCost)}`})
-                </span>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <h3 className="text-sm font-bold text-gray-900 dark:text-white uppercase tracking-wider flex items-center gap-2">
+                <Package size={16} className="text-brand-500" />
+                {isSurveyOrder ? 'Materiales Relevados (Para Presupuestar)' : 'Materiales y Extras'}
+                {extras.length > 0 && (
+                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400 normal-case">
+                    ({extras.length} {extras.length === 1 ? 'ítem' : 'ítems'} · Venta: {formatCurrency(extrasTotal)}
+                    {isAdmin && ` · Costo: ${formatCurrency(materialsCost)}`})
+                  </span>
+                )}
+              </h3>
+              {isAdmin && (isSurveyOrder || extras.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/quotes?fromOrder=${order.id}`)}
+                  className="px-3 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold flex items-center gap-1.5 transition-colors shadow-xs"
+                >
+                  <FileText size={14} />
+                  <span>Armar Presupuesto</span>
+                </button>
               )}
-            </h3>
+            </div>
             {extras.length === 0 ? (
               <p className="text-gray-400 dark:text-gray-600 text-sm text-center py-6">No se registraron materiales extra.</p>
             ) : (

@@ -131,6 +131,7 @@ export default function CreateWorkOrderModal({ isOpen, onClose, onCreated }) {
       target_unit: equipmentId ? targetUnit : 'both',
       assigned_to: technicianId,
       type,
+      is_survey_only: type === WORK_ORDER_TYPES.SURVEY,
       scheduled_date: date,
       scheduled_time: time || null,
       observations,
@@ -143,9 +144,9 @@ export default function CreateWorkOrderModal({ isOpen, onClose, onCreated }) {
       is_custom_location: isCustom,
     }).select().single();
 
-    // Fallback resiliente si target_unit no fue migrado aún en la base de datos
-    if (insertError && insertError.message && insertError.message.includes('target_unit')) {
-      console.warn('Columna target_unit no detectada aún, reintentando insert sin ella:', insertError.message);
+    // Fallback resiliente si target_unit o is_survey_only no fueron migrados aún
+    if (insertError && insertError.message && (insertError.message.includes('target_unit') || insertError.message.includes('is_survey_only'))) {
+      console.warn('Columna opcional no detectada aún, reintentando insert sin ella:', insertError.message);
       const resRetry = await supabase.from('work_orders').insert({
         order_number: orderNumber,
         client_id: clientId,
@@ -174,7 +175,11 @@ export default function CreateWorkOrderModal({ isOpen, onClose, onCreated }) {
     setIsSubmitting(false);
 
     if (insertError) {
-      setError(insertError.message);
+      if (insertError.message?.includes('work_order_type') && type === WORK_ORDER_TYPES.SURVEY) {
+        setError('Falta ejecutar la migración 043_add_survey_work_order_type.sql en Supabase para habilitar el tipo "Relevamiento / Visita Técnica".');
+      } else {
+        setError(insertError.message);
+      }
     } else {
       if (technicianId) {
         supabase.functions.invoke('notify-assignment', {
@@ -412,8 +417,8 @@ export default function CreateWorkOrderModal({ isOpen, onClose, onCreated }) {
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Tipo de Tarea *</label>
                 <select className="select" value={type} onChange={(e) => setType(e.target.value)} required>
-                  {Object.entries(WORK_ORDER_TYPE_LABELS).map(([val, label]) => (
-                    <option key={val} value={val}>{label}</option>
+                  {Object.values(WORK_ORDER_TYPES).map((val) => (
+                    <option key={val} value={val}>{WORK_ORDER_TYPE_LABELS[val] || val}</option>
                   ))}
                 </select>
               </div>
@@ -435,11 +440,21 @@ export default function CreateWorkOrderModal({ isOpen, onClose, onCreated }) {
               </div>
             </div>
 
+            {type === WORK_ORDER_TYPES.SURVEY && (
+              <div className="p-3 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/60 text-xs text-teal-900 dark:text-teal-200">
+                <strong>Modo Relevamiento / Visita Técnica:</strong> El técnico relevará el sitio, sacará fotos de referencia y anotará la lista de materiales necesarios para que Administración arme el presupuesto.
+              </div>
+            )}
+
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Observaciones para el técnico</label>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Observaciones para el técnico</label>
               <textarea 
                 className="input min-h-[100px] resize-y" 
-                placeholder="Ej: Pedir llave del subsuelo en recepción..."
+                placeholder={
+                  type === WORK_ORDER_TYPES.SURVEY
+                    ? 'Ej: Primera visita de obra. Relevar medidas, trazado de cañería y listado de materiales necesarios...'
+                    : 'Ej: Pedir llave del subsuelo en recepción...'
+                }
                 value={observations}
                 onChange={(e) => setObservations(e.target.value)}
               />

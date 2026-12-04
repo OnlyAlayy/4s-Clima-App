@@ -1044,6 +1044,12 @@ export default function WorkOrderPage() {
           {/* PASO 3: En progreso (Flujo ordenado: Fotos Antes -> Checklist -> Fotos Después -> Firma) */}
           {isInProgress && (
             <div className="space-y-2.5">
+              {isSurveyOrDiagnostic && (
+                <div className="px-3 py-2 rounded-xl bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/60 text-[11px] text-teal-900 dark:text-teal-200 leading-snug">
+                  <strong>Visita de Relevamiento:</strong> Sacá fotos del lugar, completá la evaluación y anotá los materiales necesarios para enviar a Administración.
+                </div>
+              )}
+
               {!isBeforeSatisfied ? (
                 /* 1. Obligatorio tomar fotos de inicio o relevamiento de TU jornada actual */
                 <button
@@ -1130,16 +1136,24 @@ export default function WorkOrderPage() {
                 <ChevronRight size={16} className="text-gray-400" />
               </button>
 
-              {/* Botón secundario para materiales y repuestos */}
+              {/* Botón para materiales necesarios / insumos */}
               <button
                 onClick={() => navigate(`/orden/${id}/extras`)}
-                className="btn-secondary w-full py-2.5 text-xs flex items-center justify-between"
+                className={
+                  isSurveyOrDiagnostic
+                    ? 'w-full py-2.5 px-3.5 rounded-xl border border-teal-300 dark:border-teal-800 bg-teal-50/90 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200 text-xs font-bold hover:bg-teal-100 dark:hover:bg-teal-900/50 flex items-center justify-between transition-colors shadow-xs'
+                    : 'btn-secondary w-full py-2.5 text-xs flex items-center justify-between'
+                }
               >
-                <div className="flex items-center gap-2 text-gray-600 dark:text-gray-300">
-                  <Package size={16} />
-                  <span>Relevar Materiales / Insumos</span>
+                <div className="flex items-center gap-2">
+                  <Package size={16} className={isSurveyOrDiagnostic ? 'text-teal-600 dark:text-teal-400' : ''} />
+                  <span>
+                    {isSurveyOrDiagnostic
+                      ? `Anotar Materiales Necesarios (${(wo.extras || []).length})`
+                      : `Relevar Materiales / Insumos${(wo.extras || []).length > 0 ? ` (${(wo.extras || []).length})` : ''}`}
+                  </span>
                 </div>
-                <ChevronRight size={16} className="text-gray-400" />
+                <ChevronRight size={16} className={isSurveyOrDiagnostic ? 'text-teal-500' : 'text-gray-400'} />
               </button>
 
               {/* Botones de gestión operativa de jornada: Avance Parcial y Pausar por Impedimento */}
