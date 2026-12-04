@@ -154,6 +154,10 @@ export default function QuotesPage() {
   const [globalMarginPct, setGlobalMarginPct] = useState('40');
   const catalogDropdownRef = useRef(null);
 
+  // Menú flotante de estado comercial en tabla (evita recorte por overflow de tabla)
+  const [statusMenuState, setStatusMenuState] = useState(null);
+  const statusMenuRef = useRef(null);
+
   // Form State
   const [sourceType, setSourceType] = useState('client'); // 'client' | 'lead' | 'manual'
   const [selectedClientId, setSelectedClientId] = useState('');
@@ -184,9 +188,29 @@ export default function QuotesPage() {
       if (catalogDropdownRef.current && !catalogDropdownRef.current.contains(ev.target)) {
         setIsCatalogDropdownOpen(false);
       }
+      if (
+        statusMenuRef.current &&
+        !statusMenuRef.current.contains(ev.target) &&
+        !ev.target.closest?.('[data-status-menu-trigger]')
+      ) {
+        setStatusMenuState(null);
+      }
     };
+    const handleKeyDown = (ev) => {
+      if (ev.key === 'Escape') setStatusMenuState(null);
+    };
+    const handleViewportChange = () => setStatusMenuState(null);
+
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleViewportChange, true);
+    window.addEventListener('resize', handleViewportChange);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleViewportChange, true);
+      window.removeEventListener('resize', handleViewportChange);
+    };
   }, []);
 
   const loadData = async () => {
@@ -756,7 +780,28 @@ export default function QuotesPage() {
   };
 
   // Cambiar Estado Rápido
+  const handleToggleStatusMenu = (quote, e) => {
+    e.stopPropagation();
+    if (statusMenuState?.quote?.id === quote.id) {
+      setStatusMenuState(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuW = 164;
+    const estMenuH = 156;
+    const openUp = window.innerHeight - rect.bottom < estMenuH && rect.top > estMenuH;
+    const left = Math.max(8, Math.min(window.innerWidth - menuW - 8, rect.right - menuW));
+    setStatusMenuState({
+      quote,
+      left,
+      openUp,
+      anchorTop: rect.top,
+      anchorBottom: rect.bottom,
+    });
+  };
+
   const handleStatusChange = async (quoteId, nextStatus) => {
+    setStatusMenuState(null);
     try {
       const { error } = await supabase
         .from('quotes')
@@ -1219,7 +1264,7 @@ export default function QuotesPage() {
                           {q.status === 'converted' ? (
                             <button
                               onClick={() => q.converted_work_order_id && navigate(`/ordenes/${q.converted_work_order_id}`)}
-                              className="px-2.5 py-1 rounded-lg bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 text-[11px] font-bold flex items-center gap-1 hover:bg-purple-100 transition-colors"
+                              className="px-2.5 py-1 rounded-lg bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 hover:bg-purple-100 transition-colors"
                               title="Ver Orden de Trabajo vinculada"
                             >
                               <span>Ver OT</span>
@@ -1228,7 +1273,7 @@ export default function QuotesPage() {
                           ) : (
                             <button
                               onClick={() => handleConvertToWorkOrder(q)}
-                              className="px-2.5 py-1 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-[11px] font-bold flex items-center gap-1 transition-colors shadow-xs"
+                              className="px-2.5 py-1 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors shadow-xs"
                               title="Convertir este presupuesto en una Orden de Trabajo oficial"
                             >
                               <span>Convertir OT</span>
@@ -1236,42 +1281,22 @@ export default function QuotesPage() {
                             </button>
                           )}
 
-                          {/* Menú de cambio de estado rápido */}
+                          {/* Menú de cambio de estado rápido (clic para abrir sin recortes de tabla) */}
                           {q.status !== 'converted' && (
-                            <div className="relative group">
-                              <button
-                                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-slate-800"
-                                title="Cambiar estado comercial"
-                              >
-                                <ChevronDown size={14} />
-                              </button>
-                              <div className="absolute right-0 mt-1 w-32 bg-white dark:bg-slate-900 border border-gray-100 dark:border-slate-800 rounded-xl shadow-lg p-1 z-20 hidden group-hover:block animate-fade-in text-xs">
-                                {q.status !== 'sent' && (
-                                  <button
-                                    onClick={() => handleStatusChange(q.id, 'sent')}
-                                    className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-800 text-blue-600 font-medium"
-                                  >
-                                    Marcar Enviado
-                                  </button>
-                                )}
-                                {q.status !== 'approved' && (
-                                  <button
-                                    onClick={() => handleStatusChange(q.id, 'approved')}
-                                    className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-800 text-emerald-600 font-medium"
-                                  >
-                                    Marcar Aprobado
-                                  </button>
-                                )}
-                                {q.status !== 'rejected' && (
-                                  <button
-                                    onClick={() => handleStatusChange(q.id, 'rejected')}
-                                    className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-800 text-rose-600 font-medium"
-                                  >
-                                    Marcar Rechazado
-                                  </button>
-                                )}
-                              </div>
-                            </div>
+                            <button
+                              type="button"
+                              data-status-menu-trigger
+                              onClick={(e) => handleToggleStatusMenu(q, e)}
+                              className={`p-1.5 rounded-lg transition-colors ${
+                                statusMenuState?.quote?.id === q.id
+                                  ? 'bg-gray-200 dark:bg-slate-700 text-gray-800 dark:text-white'
+                                  : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-slate-800'
+                              }`}
+                              title="Cambiar estado comercial"
+                              aria-expanded={statusMenuState?.quote?.id === q.id}
+                            >
+                              <ChevronDown size={14} />
+                            </button>
                           )}
 
                           {/* Editar */}
@@ -1305,6 +1330,58 @@ export default function QuotesPage() {
           </div>
         )}
       </div>
+
+      {/* Popover flotante de Estado (fuera del overflow de la tabla) */}
+      {statusMenuState && (
+        <div
+          ref={statusMenuRef}
+          style={{
+            position: 'fixed',
+            left: `${statusMenuState.left}px`,
+            ...(statusMenuState.openUp
+              ? { bottom: `${window.innerHeight - statusMenuState.anchorTop + 6}px` }
+              : { top: `${statusMenuState.anchorBottom + 6}px` }),
+          }}
+          className="w-40 bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-xl shadow-2xl p-1.5 z-50 text-xs space-y-0.5"
+        >
+          {statusMenuState.quote.status !== 'draft' && (
+            <button
+              type="button"
+              onClick={() => handleStatusChange(statusMenuState.quote.id, 'draft')}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium"
+            >
+              Volver a Borrador
+            </button>
+          )}
+          {statusMenuState.quote.status !== 'sent' && (
+            <button
+              type="button"
+              onClick={() => handleStatusChange(statusMenuState.quote.id, 'sent')}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-800 text-blue-600 dark:text-blue-400 font-medium"
+            >
+              Marcar Enviado
+            </button>
+          )}
+          {statusMenuState.quote.status !== 'approved' && (
+            <button
+              type="button"
+              onClick={() => handleStatusChange(statusMenuState.quote.id, 'approved')}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-800 text-emerald-600 dark:text-emerald-400 font-medium"
+            >
+              Marcar Aprobado
+            </button>
+          )}
+          {statusMenuState.quote.status !== 'rejected' && (
+            <button
+              type="button"
+              onClick={() => handleStatusChange(statusMenuState.quote.id, 'rejected')}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-800 text-rose-600 dark:text-rose-400 font-medium"
+            >
+              Marcar Rechazado
+            </button>
+          )}
+        </div>
+      )}
 
       {/* MODAL: Crear / Editar Presupuesto */}
       {isModalOpen && (
