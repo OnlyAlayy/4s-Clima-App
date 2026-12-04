@@ -75,14 +75,16 @@ class HybridNotifications {
 
   /**
    * Dispara una notificación inmediata de alta prioridad (sonido y vibración):
-   * - En Android APK: genera una LocalNotification nativa con el canal de alta importancia.
+   * - En Android APK: genera una LocalNotification nativa con BigTextStyle (expandible via largeBody).
    * - En Web PWA: usa ServiceWorker showNotification o Notification API de ventana.
    * Siempre emite un toast en pantalla para feedback inmediato dentro de la app.
    */
-  async scheduleNotification({ title, body, data = {} }) {
+  async scheduleNotification({ title, body, largeBody, summaryText, data = {} }) {
+    const toastMessage = largeBody && largeBody !== body ? largeBody : body;
+
     // 1. Toast visual dentro de la interfaz
-    toast.success(`${title}\n${body}`, {
-      duration: 5000,
+    toast.success(`${title}\n${toastMessage}`, {
+      duration: 6000,
       style: {
         borderRadius: '16px',
         background: '#ffffff',
@@ -93,22 +95,30 @@ class HybridNotifications {
       },
     });
 
-    // 2. Disparo Nativo en Android APK
+    // 2. Disparo Nativo en Android APK (largeBody activa BigTextStyle expandible)
     if (this.isNativePlatform()) {
       try {
         await this._ensureNativeChannel();
+        this._registerActionListener();
         const notificationId = Math.floor(Math.random() * 900000) + 100000;
+        const expandedText = largeBody || body || '';
         await LocalNotifications.schedule({
           notifications: [
             {
               id: notificationId,
               title: title || '4S Clima Técnico',
-              body: body || '',
+              body: body || expandedText,
+              largeBody: expandedText,
+              summaryText: summaryText || '4S Clima Técnico',
               channelId: NOTIFICATION_CHANNEL_ID,
               schedule: { at: new Date(Date.now() + 50) },
               smallIcon: 'ic_launcher_round',
               iconColor: '#2563eb',
-              extra: data,
+              extra: {
+                ...data,
+                fullMessage: expandedText,
+                title,
+              },
             },
           ],
         });
@@ -119,13 +129,14 @@ class HybridNotifications {
     }
 
     // 3. Disparo Web PWA
+    const webBody = largeBody || body;
     if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
       try {
         if ('serviceWorker' in navigator) {
           const reg = await navigator.serviceWorker.ready;
           if (reg && reg.showNotification) {
             reg.showNotification(title, {
-              body,
+              body: webBody,
               icon: '/icons/icon-192.png',
               badge: '/icons/icon-192.png',
               vibrate: [200, 100, 200, 100, 200],
@@ -136,7 +147,7 @@ class HybridNotifications {
         }
 
         const notif = new Notification(title, {
-          body,
+          body: webBody,
           icon: '/icons/icon-192.png',
           badge: '/icons/icon-192.png',
           vibrate: [200, 100, 200],
@@ -174,15 +185,29 @@ class HybridNotifications {
   }
 
   /**
-   * Escucha el clic sobre la notificación nativa para enfocar la app.
+   * Escucha el clic sobre la notificación nativa para enfocar la app y mostrar el mensaje completo si existe.
    */
   _registerActionListener() {
     if (this.actionListenerRegistered || !this.isNativePlatform()) return;
     try {
-      LocalNotifications.addListener('localNotificationActionPerformed', (notification) => {
-        console.log('[HybridNotifications] Usuario tocó la notificación nativa:', notification);
+      LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
+        console.log('[HybridNotifications] Usuario tocó la notificación nativa:', event);
         window.focus();
         window.dispatchEvent(new CustomEvent('work_orders_updated'));
+        const extra = event?.notification?.extra;
+        if (extra?.fullMessage) {
+          const prefix = extra.title ? `${extra.title}: ` : '';
+          toast(`${prefix}${extra.fullMessage}`, {
+            duration: 8000,
+            style: {
+              borderRadius: '16px',
+              background: '#0f172a',
+              color: '#ffffff',
+              padding: '14px 16px',
+              fontWeight: '600',
+            },
+          });
+        }
       });
       this.actionListenerRegistered = true;
     } catch (e) {

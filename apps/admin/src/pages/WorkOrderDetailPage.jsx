@@ -449,7 +449,7 @@ export default function WorkOrderDetailPage() {
 
     // 2. Notificar y desasignar al técnico anterior si fue reemplazado o desasignado
     if (isTechChanged) {
-      const unassignMsg = `Actualización Operativa: La orden #${orderNumber} (${clientName}) fue reasignada por administración. Ya no debes asistir a este destino.`;
+      const unassignMsg = `La orden #${orderNumber} (${clientName}) fue reasignada a otro técnico por administración. Ya no debés asistir a este destino.`;
 
       // Invocación a Edge Function para Web Push
       supabase.functions.invoke('notify-assignment', {
@@ -505,7 +505,7 @@ export default function WorkOrderDetailPage() {
     if (previousTechId) {
       const clientName = order.client?.name || order.plant?.name || 'Cliente';
       const orderNumber = order.order_number || order.id?.slice(0, 8);
-      const cancelMsg = `Orden Cancelada: La orden #${orderNumber} (${clientName}) fue dada de baja por administración.`;
+      const cancelMsg = `La orden #${orderNumber} (${clientName}) fue dada de baja por administración. Ya no debés asistir.`;
 
       // 1. Invocar Edge Function para Web Push
       supabase.functions.invoke('notify-assignment', {

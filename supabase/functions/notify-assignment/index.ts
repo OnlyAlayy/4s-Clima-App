@@ -191,18 +191,18 @@ serve(async (req) => {
     let url = `/orden/${workOrder.id || ''}`;
 
     if (notificationType === 'unassigned') {
-      title = "Actualización Operativa";
-      bodyText = payload.customMessage || `Actualización Operativa: La orden #${orderNumber} (${clientName || 'Cliente'}) fue reasignada por administración. Ya no debes asistir a este destino.`;
+      title = "OT reasignada a otro técnico";
+      bodyText = payload.customMessage || `La orden #${orderNumber} (${clientName || 'Cliente'}) fue reasignada a otro técnico por administración. Ya no debés asistir a este destino.`;
       url = "/";
     } else if (notificationType === 'cancelled') {
-      title = "Orden Cancelada";
-      bodyText = payload.customMessage || `Orden Cancelada: La orden #${orderNumber} (${clientName || 'Cliente'}) fue dada de baja por administración.`;
+      title = "OT cancelada por administración";
+      bodyText = payload.customMessage || `La orden #${orderNumber} (${clientName || 'Cliente'}) fue dada de baja por administración. Ya no debés asistir.`;
       url = "/";
     } else {
-      title = "Nueva Asignación";
+      title = "Nueva OT asignada";
       bodyText = payload.customMessage || (clientName
-        ? `Se te asignó un trabajo para ${clientName} (Orden: ${orderNumber}). Toca aquí para ver los detalles.`
-        : `Se te asignó el trabajo ${orderNumber}. Toca aquí para revisarlo.`);
+        ? `Se te asignó la orden #${orderNumber} para ${clientName}. Toca aquí para ver los detalles.`
+        : `Se te asignó la orden #${orderNumber}. Toca aquí para revisarla.`);
       url = `/orden/${workOrder.id || ''}`;
     }
 

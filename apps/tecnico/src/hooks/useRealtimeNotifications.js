@@ -72,6 +72,7 @@ export function useRealtimeNotifications(profile) {
   useEffect(() => {
     if (!profile || !profile.id) return;
     const userId = profile.id;
+    const recentBroadcastAlerts = new Map();
 
     // Sincronización silenciosa ÚNICAMENTE en Web PWA si el permiso ya fue concedido previamente
     if (!Capacitor.isNativePlatform() && 'Notification' in window && Notification.permission === 'granted' && 'serviceWorker' in navigator) {
@@ -118,9 +119,12 @@ export function useRealtimeNotifications(profile) {
         (payload) => {
           console.log('[Realtime] Nueva orden recibida:', payload);
           const newOrder = payload.new;
+          const orderNum = newOrder.order_number || 'Pendiente';
           hybridNotifications.scheduleNotification({
-            title: 'Nueva Orden de Trabajo Asignada',
-            body: `OT: ${newOrder.order_number || 'Pendiente'}. Toca para ver los detalles.`,
+            title: 'Nueva OT asignada',
+            body: `#${orderNum} · Toca para ver detalles`,
+            largeBody: `Se te asignó la orden de trabajo #${orderNum}. Tocá la notificación o ingresá a la bandeja para ver cliente, dirección y checklist.`,
+            summaryText: 'Nueva asignación',
             data: { orderId: newOrder.id }
           });
           window.dispatchEvent(new CustomEvent('work_orders_updated'));
@@ -141,16 +145,20 @@ export function useRealtimeNotifications(profile) {
 
           let title = '';
           let body = '';
+          let largeBody = '';
+          const orderNum = newOrder.order_number || 'N/D';
 
           // Detectar reasignación a este técnico
           if (oldOrder && oldOrder.assigned_to && oldOrder.assigned_to !== userId) {
-            title = 'Nueva Orden Asignada';
-            body = `Se te asignó la orden ${newOrder.order_number || 'N/D'}.`;
+            title = 'Nueva OT reasignada a vos';
+            body = `#${orderNum} · Toca para ver el detalle`;
+            largeBody = `Administración te reasignó la orden #${orderNum}. Tocá para revisar los avances previos, fotos y detalles del cliente.`;
           }
           // Detectar cancelación
           else if (newOrder.status === 'cancelled' && (!oldOrder || oldOrder.status !== 'cancelled')) {
-            title = 'Orden Cancelada';
-            body = `La orden ${newOrder.order_number || 'N/D'} fue cancelada por administración.`;
+            title = 'OT cancelada';
+            body = `#${orderNum} dada de baja`;
+            largeBody = `La orden #${orderNum} fue cancelada por administración. Ya no debés asistir a este destino.`;
             await useWorkOrderStore.getState().removeWorkOrder(newOrder.id);
           }
           // Detectar cambio de fecha/hora
@@ -160,14 +168,19 @@ export function useRealtimeNotifications(profile) {
               (newOrder.scheduled_time && newOrder.scheduled_time !== oldOrder.scheduled_time)
             )
           ) {
-            title = 'Reprogramación de Orden';
-            body = `La orden ${newOrder.order_number || 'N/D'} fue reprogramada para el ${formatDate(newOrder.scheduled_date)}.`;
+            const fechaStr = formatDate(newOrder.scheduled_date);
+            const horaStr = newOrder.scheduled_time ? ` a las ${newOrder.scheduled_time.slice(0, 5)} hs` : '';
+            title = 'OT reprogramada';
+            body = `#${orderNum} · Nueva fecha: ${fechaStr}${horaStr}`;
+            largeBody = `La orden #${orderNum} fue reprogramada para el ${fechaStr}${horaStr}.`;
           }
 
           if (title) {
             hybridNotifications.scheduleNotification({
               title,
               body,
+              largeBody: largeBody || body,
+              summaryText: 'Actualización de OT',
               data: { orderId: newOrder.id }
             });
           }
@@ -188,18 +201,37 @@ export function useRealtimeNotifications(profile) {
           const { type, orderId, orderNumber, clientName, message } = data;
 
           if (type === 'unassigned' || type === 'cancelled') {
+            const dedupeKey = `${type}:${orderId}`;
+            const nowMs = Date.now();
+            const lastSeen = recentBroadcastAlerts.get(dedupeKey) || 0;
+            if (nowMs - lastSeen < 8000) {
+              return;
+            }
+            recentBroadcastAlerts.set(dedupeKey, nowMs);
+
             // Eliminar de inmediato la orden de Dexie y de Zustand
             const wasCurrent = await useWorkOrderStore.getState().removeWorkOrder(orderId);
 
-            const title = type === 'cancelled' ? 'Orden Cancelada' : 'Actualización Operativa';
-            const body = message || (type === 'cancelled'
-              ? `La orden #${orderNumber || ''} fue dada de baja por administración.`
-              : `La orden #${orderNumber || ''} fue reasignada por administración. Ya no debes asistir a este destino.`);
+            const cleanOrderNum = orderNumber || '';
+            const clientLabel = clientName ? ` (${clientName})` : '';
+            const title = type === 'cancelled'
+              ? 'OT cancelada por administración'
+              : 'OT reasignada a otro técnico';
 
-            // Notificación con sonido y vibración
+            const shortBody = type === 'cancelled'
+              ? `#${cleanOrderNum}${clientLabel} · Dada de baja`
+              : `#${cleanOrderNum}${clientLabel} · No asistir`;
+
+            const fullBody = message || (type === 'cancelled'
+              ? `La orden #${cleanOrderNum}${clientLabel} fue dada de baja por administración. Ya no debés asistir.`
+              : `La orden #${cleanOrderNum}${clientLabel} fue reasignada a otro técnico por administración. Ya no debés asistir a este destino.`);
+
+            // Notificación con sonido, vibración y texto completo expandible
             hybridNotifications.scheduleNotification({
               title,
-              body,
+              body: shortBody,
+              largeBody: fullBody,
+              summaryText: type === 'cancelled' ? 'Orden cancelada' : 'Cambio de técnico',
               data: { orderId, type }
             });
 
@@ -208,7 +240,7 @@ export function useRealtimeNotifications(profile) {
             const isOnOrderPage = currentPath.includes(`/orden/${orderId}`);
 
             if (wasCurrent || isOnOrderPage) {
-              toast.error(body, {
+              toast.error(fullBody, {
                 duration: 9000,
                 id: `order-revoked-${orderId}`,
                 style: {
