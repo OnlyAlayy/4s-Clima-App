@@ -23,53 +23,78 @@ import LeadsPage from './pages/LeadsPage';
 import QuotesPage from './pages/QuotesPage';
 import PublicEquipmentPortalPage from './pages/PublicEquipmentPortalPage';
 
+let authListenerRegistered = false;
+
 /**
  * Store de auth del admin (inline para simplicidad).
  */
-export const useAdminAuth = create((set) => ({
+export const useAdminAuth = create((set, get) => ({
   user: null,
   profile: null,
   isLoading: true,
 
   initialize: async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user) {
-      const { data: profile } = await supabase
-        .from('users')
-        .select('*')
-        .eq('id', session.user.id)
-        .in('role', ['admin', 'owner'])
-        .single();
-
-      if (profile) {
-        set({ user: session.user, profile, isLoading: false });
-      } else {
-        await supabase.auth.signOut();
-        set({ user: null, profile: null, isLoading: false });
-      }
-    } else {
-      set({ isLoading: false });
-    }
-
-    supabase.auth.onAuthStateChange(async (event, session) => {
-      if (event === 'SIGNED_IN' && session?.user) {
-        set({ isLoading: true });
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user) {
         const { data: profile } = await supabase
           .from('users')
           .select('*')
           .eq('id', session.user.id)
           .in('role', ['admin', 'owner'])
           .single();
-        if (profile && ['admin', 'owner'].includes(profile.role)) {
+
+        if (profile && profile.active !== false) {
           set({ user: session.user, profile, isLoading: false });
         } else {
           await supabase.auth.signOut();
           set({ user: null, profile: null, isLoading: false });
         }
-      } else if (event === 'SIGNED_OUT') {
+      } else {
         set({ user: null, profile: null, isLoading: false });
       }
-    });
+    } catch (err) {
+      console.warn('Auth init:', err);
+      set({ isLoading: false });
+    }
+
+    if (!authListenerRegistered) {
+      authListenerRegistered = true;
+      supabase.auth.onAuthStateChange(async (event, session) => {
+        const current = get();
+
+        if (event === 'SIGNED_IN' && session?.user) {
+          // Al volver de otra pestaña del navegador, Supabase re-emite SIGNED_IN.
+          // Si ya tenemos sesión y perfil cargados para el mismo usuario, actualizamos en segundo plano
+          // sin activar isLoading para no desmontar formularios o modales abiertos.
+          if (current.user?.id === session.user.id && current.profile) {
+            if (current.isLoading || current.user?.email !== session.user.email) {
+              set({ user: session.user, isLoading: false });
+            }
+            return;
+          }
+
+          const { data: profile } = await supabase
+            .from('users')
+            .select('*')
+            .eq('id', session.user.id)
+            .in('role', ['admin', 'owner'])
+            .single();
+          if (profile && ['admin', 'owner'].includes(profile.role) && profile.active !== false) {
+            set({ user: session.user, profile, isLoading: false });
+          } else {
+            await supabase.auth.signOut();
+            set({ user: null, profile: null, isLoading: false });
+          }
+        } else if (event === 'TOKEN_REFRESHED' && session?.user) {
+          if (current.user?.id === session.user.id) {
+            set({ user: session.user });
+          }
+        } else if (event === 'SIGNED_OUT') {
+          set({ user: null, profile: null, isLoading: false });
+        }
+      });
+    }
   },
 
   login: async (email, password) => {
