@@ -1752,25 +1752,7 @@ const generateMaintenanceAnnualPDF = async (quote, options = {}) => {
   const validStr = quote.valid_until
     ? `10 días / hasta el ${formatDate(quote.valid_until)} (vencida esta fecha se realizará una nueva tasación del presupuesto).`
     : '10 días (vencida esta fecha se realizará una nueva tasación del presupuesto).';
-  writeWrappedParagraph(validStr, { spacingAfter: 8 });
-
-  // Firma institucional
-  ensureSpace(22);
-  doc.setDrawColor(148, 163, 184);
-  doc.setLineWidth(0.35);
-  doc.line(marginX, y + 6, marginX + 64, y + 6);
-  doc.line(pageWidth - marginX - 64, y + 6, pageWidth - marginX, y + 6);
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.setTextColor(15, 23, 42);
-  doc.text('4S CLIMA - SILVA WALTER JORGE', marginX + 32, y + 11, { align: 'center' });
-  doc.text('CONFORMIDAD DEL CLIENTE', pageWidth - marginX - 32, y + 11, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.setTextColor(71, 85, 105);
-  doc.text('División Mantenimiento y Climatización', marginX + 32, y + 15, { align: 'center' });
-  doc.text('Firma, Aclaración y Fecha', pageWidth - marginX - 32, y + 15, { align: 'center' });
+  writeWrappedParagraph(validStr, { spacingAfter: 6 });
 
   // --- CROMO EN TODAS LAS PÁGINAS (Encabezado y Pie Institucional 4S Clima / Carrier) ---
   const totalPages = doc.internal.getNumberOfPages();
@@ -2143,15 +2125,11 @@ export const generateQuotePDF = async (quote, options = {}) => {
   const total = Number(quote.total) || roundCurrency(subtotal + ivaAmount);
 
   const totalsBarH = 11;
-  if (currentY + totalsBarH + 22 > pageHeight - 16) {
+  if (currentY + totalsBarH > pageHeight - 18) {
     doc.addPage();
-    currentY = 20;
+    currentY = 24;
   } else {
-    currentY = Math.max(currentY + 4, 218);
-    if (currentY + totalsBarH + 22 > pageHeight - 16) {
-      doc.addPage();
-      currentY = 20;
-    }
+    currentY = Math.max(currentY + 6, 240);
   }
 
   doc.setFillColor(219, 234, 254);
@@ -2183,25 +2161,6 @@ export const generateQuotePDF = async (quote, options = {}) => {
   doc.setFontSize(9.5);
   doc.setTextColor(15, 23, 42);
   doc.text(`Total:   ${formatMoneyAR(total)}`, pageWidth - marginX - 4, barTextY, { align: 'right' });
-
-  // 7. Espacio de Firmas
-  const signY = currentY + totalsBarH + 18;
-  doc.setDrawColor(148, 163, 184);
-  doc.setLineWidth(0.35);
-  doc.line(25, signY, 75, signY);
-  doc.line(pageWidth - 75, signY, pageWidth - 25, signY);
-
-  doc.setFontSize(7.5);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(71, 85, 105);
-  doc.text('4S CLIMA - SILVA WALTER JORGE', 50, signY + 4, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.text('Área Técnica y Comercial', 50, signY + 8, { align: 'center' });
-
-  doc.setFont('helvetica', 'bold');
-  doc.text('CONFORMIDAD DEL CLIENTE', pageWidth - 50, signY + 4, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.text('Firma, Aclaración y Sello', pageWidth - 50, signY + 8, { align: 'center' });
 
   // Numeración de páginas
   const totalPages = doc.internal.getNumberOfPages();
