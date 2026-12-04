@@ -8,7 +8,7 @@ import {
   Package, Percent, Lock
 } from 'lucide-react';
 import { supabase } from '@4s-clima/shared/supabase';
-import { formatDate, formatCurrency, roundCurrency } from '@4s-clima/shared/utils';
+import { formatDate, formatCurrency, roundCurrency, getArgentinaDate } from '@4s-clima/shared/utils';
 import {
   WORK_ORDER_TYPES,
   WORK_ORDER_TYPE_LABELS,
@@ -64,6 +64,70 @@ export const QUOTE_STATUS_COLORS = {
   },
 };
 
+export const QUOTE_TEMPLATES = {
+  standard: {
+    id: 'standard',
+    label: 'Puntual / Correctivo',
+    shortLabel: 'Puntual (315)',
+    subtitle: 'Modelo 315 · Validez 2 días',
+    validityDays: 2,
+    defaultWorkOrderType: 'corrective',
+  },
+  obra: {
+    id: 'obra',
+    label: 'Obra / Certificación',
+    shortLabel: 'Obra (314)',
+    subtitle: 'Modelo 314 · Acopio 50% y reajuste',
+    validityDays: 2,
+    defaultWorkOrderType: 'obra',
+  },
+  maintenance_annual: {
+    id: 'maintenance_annual',
+    label: 'Mantenimiento Preventivo Anual',
+    shortLabel: 'Mant. Anual (10-012-26)',
+    subtitle: 'Propuesta 10-012-26 · Multipágina',
+    validityDays: 10,
+    defaultWorkOrderType: 'preventive',
+  },
+};
+
+export const IVA_CONDITIONS = [
+  'Responsable Inscripto',
+  'Exento',
+  'Monotributo',
+  'Consumidor Final',
+];
+
+const addDaysArgentina = (days) => {
+  const todayStr = getArgentinaDate();
+  const [y, m, d] = todayStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + Number(days || 0)));
+  return dt.toISOString().split('T')[0];
+};
+
+const formatDollarToken = (dollarRef) => {
+  const n = Number(dollarRef);
+  if (!Number.isNaN(n) && n > 0) {
+    return `$${n.toLocaleString('es-AR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+  }
+  return '$[DOLAR]';
+};
+
+const buildObraTemplateNotes = (dollarRef) => {
+  const dollarText = formatDollarToken(dollarRef);
+  return (
+    `FORMA DE PAGO en certificaciones quincenales, materiales y mano de obra: 50% como acopio de materiales. (Se toma como valor dólar Referencia tipo vendedor Banco Nación a ${dollarText}/USD).\n` +
+    `NOTA: En caso de fuerza mayor derivada de cambios abruptos (+5%) en los índices del IPC, se renegociará la presente, así como en caso de que la cotización del dólar oficial tenga variaciones en su cotización (+3%) en el transcurso de la obra, se deberá ajustar la componente en dólares (materiales tales como chapa galvanizada, cobre, aislaciones, rejas y difusores).`
+  );
+};
+
+const calcItemSubtotal = (quantity, unitPrice, discountPct) => {
+  const q = Math.max(0, parseFloat(quantity) || 0);
+  const p = Math.max(0, parseFloat(unitPrice) || 0);
+  const d = Math.max(0, Math.min(100, parseFloat(discountPct) || 0));
+  return roundCurrency(q * p * (1 - d / 100));
+};
+
 export default function QuotesPage() {
   const navigate = useNavigate();
   const { profile } = useAdminAuth();
@@ -97,17 +161,18 @@ export default function QuotesPage() {
   const [clientName, setClientName] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [clientPhone, setClientPhone] = useState('');
+  const [clientCuit, setClientCuit] = useState('');
+  const [clientAddress, setClientAddress] = useState('');
+  const [clientIvaCondition, setClientIvaCondition] = useState('Responsable Inscripto');
+  const [templateType, setTemplateType] = useState('standard');
+  const [dollarReference, setDollarReference] = useState('');
   const [title, setTitle] = useState('');
   const [workOrderType, setWorkOrderType] = useState('corrective');
-  const [validUntil, setValidUntil] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 15);
-    return d.toISOString().split('T')[0];
-  });
+  const [validUntil, setValidUntil] = useState(() => addDaysArgentina(2));
   const [notes, setNotes] = useState('');
   const [ivaRate, setIvaRate] = useState(21);
   const [items, setItems] = useState([
-    { id: 1, description: '', unit: 'unidad', quantity: 1, cost_price: '', unit_price: '', subtotal: 0 }
+    { id: 1, description: '', unit: 'unidad', quantity: 1, cost_price: '', unit_price: '', discount_pct: 0, subtotal: 0 }
   ]);
 
   useEffect(() => {
@@ -132,14 +197,14 @@ export default function QuotesPage() {
           .from('quotes')
           .select(`
             *,
-            client:clients(id, name, cuit, contact_phone, contact_email),
+            client:clients(id, name, cuit, address, contact_name, contact_phone, contact_email),
             lead:leads(id, nombre, empresa, telefono, email),
             converted_wo:work_orders(id, order_number)
           `)
           .order('created_at', { ascending: false }),
         supabase
           .from('clients')
-          .select('id, name, contact_name, contact_phone, contact_email')
+          .select('id, name, cuit, address, contact_name, contact_phone, contact_email')
           .neq('active', false)
           .order('name'),
         supabase
@@ -237,6 +302,8 @@ export default function QuotesPage() {
       setClientName(c.name || '');
       setClientEmail(c.contact_email || '');
       setClientPhone(c.contact_phone || '');
+      setClientCuit(c.cuit || '');
+      setClientAddress(c.address || '');
     }
   };
 
@@ -247,6 +314,39 @@ export default function QuotesPage() {
       setClientName(l.empresa || l.nombre || '');
       setClientEmail(l.email || '');
       setClientPhone(l.telefono || '');
+      setClientCuit('');
+      setClientAddress('');
+    }
+  };
+
+  // Selector de Plantilla Oficial
+  const handleSelectTemplate = (nextTemplate) => {
+    const tpl = QUOTE_TEMPLATES[nextTemplate] || QUOTE_TEMPLATES.standard;
+    setTemplateType(tpl.id);
+    setValidUntil(addDaysArgentina(tpl.validityDays));
+    setWorkOrderType(tpl.defaultWorkOrderType);
+
+    if (tpl.id === 'obra') {
+      setNotes(buildObraTemplateNotes(dollarReference));
+    } else if (notes.includes('FORMA DE PAGO en certificaciones quincenales')) {
+      setNotes('');
+    }
+  };
+
+  const handleDollarReferenceChange = (val) => {
+    setDollarReference(val);
+    if (templateType === 'obra') {
+      const formatted = formatDollarToken(val);
+      setNotes((prev) => {
+        if (!prev.trim()) return buildObraTemplateNotes(val);
+        if (prev.includes('Referencia tipo vendedor Banco Nación a ')) {
+          return prev.replace(
+            /Referencia tipo vendedor Banco Nación a [^)]*\/USD\)/,
+            `Referencia tipo vendedor Banco Nación a ${formatted}/USD)`
+          );
+        }
+        return prev;
+      });
     }
   };
 
@@ -254,19 +354,21 @@ export default function QuotesPage() {
   const handleAddItem = () => {
     setItems((prev) => [
       ...prev,
-      { id: Date.now(), description: '', unit: 'unidad', quantity: 1, cost_price: '', unit_price: '', subtotal: 0 },
+      { id: Date.now(), description: '', unit: 'unidad', quantity: 1, cost_price: '', unit_price: '', discount_pct: 0, subtotal: 0 },
     ]);
   };
 
   const handleAddFromCatalog = (catalogItem) => {
+    const netP = roundCurrency(Number(catalogItem.netPrice) || 0);
     const newRow = {
       id: Date.now() + Math.random(),
       description: catalogItem.name,
       unit: catalogItem.unit || 'unidad',
       quantity: 1,
       cost_price: roundCurrency(Number(catalogItem.costPrice) || 0),
-      unit_price: roundCurrency(Number(catalogItem.netPrice) || 0),
-      subtotal: roundCurrency(Number(catalogItem.netPrice) || 0),
+      unit_price: netP,
+      discount_pct: 0,
+      subtotal: netP,
     };
 
     setItems((prev) => {
@@ -294,11 +396,10 @@ export default function QuotesPage() {
         const cost = parseFloat(it.cost_price) || 0;
         if (cost <= 0) return it;
         const nextUnitPrice = roundCurrency(cost * (1 + pct / 100));
-        const q = Math.max(0, parseFloat(it.quantity) || 0);
         return {
           ...it,
           unit_price: nextUnitPrice,
-          subtotal: roundCurrency(q * nextUnitPrice),
+          subtotal: calcItemSubtotal(it.quantity, nextUnitPrice, it.discount_pct),
         };
       })
     );
@@ -313,9 +414,7 @@ export default function QuotesPage() {
     setItems((prev) => {
       const next = [...prev];
       const current = { ...next[idx], [field]: val };
-      const q = Math.max(0, parseFloat(current.quantity) || 0);
-      const p = Math.max(0, parseFloat(current.unit_price) || 0);
-      current.subtotal = roundCurrency(q * p);
+      current.subtotal = calcItemSubtotal(current.quantity, current.unit_price, current.discount_pct);
       next[idx] = current;
       return next;
     });
@@ -388,17 +487,20 @@ export default function QuotesPage() {
     setClientName('');
     setClientEmail('');
     setClientPhone('');
+    setClientCuit('');
+    setClientAddress('');
+    setClientIvaCondition('Responsable Inscripto');
+    setTemplateType('standard');
+    setDollarReference('');
     setTitle('');
     setWorkOrderType('corrective');
-    const d = new Date();
-    d.setDate(d.getDate() + 15);
-    setValidUntil(d.toISOString().split('T')[0]);
+    setValidUntil(addDaysArgentina(2));
     setNotes('');
     setIvaRate(21);
     setCatalogQuery('');
     setIsCatalogDropdownOpen(false);
     setGlobalMarginPct('40');
-    setItems([{ id: 1, description: '', unit: 'unidad', quantity: 1, cost_price: '', unit_price: '', subtotal: 0 }]);
+    setItems([{ id: 1, description: '', unit: 'unidad', quantity: 1, cost_price: '', unit_price: '', discount_pct: 0, subtotal: 0 }]);
     setIsModalOpen(true);
   };
 
@@ -414,26 +516,42 @@ export default function QuotesPage() {
     setClientName(quote.client_name || '');
     setClientEmail(quote.client_email || '');
     setClientPhone(quote.client_phone || '');
+    setClientCuit(quote.client_cuit || quote.client?.cuit || '');
+    setClientAddress(quote.client_address || quote.client?.address || '');
+    setClientIvaCondition(quote.client_iva_condition || 'Responsable Inscripto');
+    setTemplateType(quote.template_type || 'standard');
+    setDollarReference(
+      quote.dollar_reference !== null && quote.dollar_reference !== undefined
+        ? String(quote.dollar_reference)
+        : ''
+    );
     setTitle(quote.title || '');
     setWorkOrderType(quote.work_order_type || 'corrective');
     setValidUntil(quote.valid_until || '');
     setNotes(quote.notes || '');
-    setIvaRate(Number(quote.iva_rate) || 21);
+    setIvaRate(quote.iva_rate !== undefined && quote.iva_rate !== null ? Number(quote.iva_rate) : 21);
     setCatalogQuery('');
     setIsCatalogDropdownOpen(false);
     setGlobalMarginPct('40');
 
     const loadedItems = Array.isArray(quote.items) && quote.items.length > 0
-      ? quote.items.map((it, idx) => ({
-          id: idx + 1,
-          description: it.description || '',
-          unit: it.unit || 'unidad',
-          quantity: it.quantity || 1,
-          cost_price: it.cost_price !== undefined && it.cost_price !== null ? it.cost_price : '',
-          unit_price: it.unit_price || '',
-          subtotal: it.subtotal || (Number(it.quantity || 1) * Number(it.unit_price || 0))
-        }))
-      : [{ id: 1, description: '', unit: 'unidad', quantity: 1, cost_price: '', unit_price: '', subtotal: 0 }];
+      ? quote.items.map((it, idx) => {
+          const d = Math.max(0, Math.min(100, Number(it.discount_pct) || 0));
+          return {
+            id: idx + 1,
+            description: it.description || '',
+            unit: it.unit || 'unidad',
+            quantity: it.quantity || 1,
+            cost_price: it.cost_price !== undefined && it.cost_price !== null ? it.cost_price : '',
+            unit_price: it.unit_price || '',
+            discount_pct: d,
+            subtotal:
+              it.subtotal !== undefined && it.subtotal !== null
+                ? Number(it.subtotal)
+                : calcItemSubtotal(it.quantity || 1, it.unit_price || 0, d),
+          };
+        })
+      : [{ id: 1, description: '', unit: 'unidad', quantity: 1, cost_price: '', unit_price: '', discount_pct: 0, subtotal: 0 }];
     setItems(loadedItems);
     setIsModalOpen(true);
   };
@@ -453,14 +571,22 @@ export default function QuotesPage() {
 
     setIsSubmitting(true);
     try {
-      const formattedItems = items.map((it) => ({
-        description: it.description.trim(),
-        unit: (it.unit || 'unidad').trim(),
-        quantity: Number(it.quantity) || 1,
-        cost_price: roundCurrency(Number(it.cost_price) || 0),
-        unit_price: roundCurrency(Number(it.unit_price) || 0),
-        subtotal: roundCurrency(Number(it.subtotal) || 0),
-      }));
+      const formattedItems = items.map((it) => {
+        const discountPct = Math.max(0, Math.min(100, Number(it.discount_pct) || 0));
+        return {
+          description: it.description.trim(),
+          unit: (it.unit || 'unidad').trim(),
+          quantity: Number(it.quantity) || 1,
+          cost_price: roundCurrency(Number(it.cost_price) || 0),
+          unit_price: roundCurrency(Number(it.unit_price) || 0),
+          discount_pct: discountPct,
+          subtotal: roundCurrency(Number(it.subtotal) || 0),
+        };
+      });
+
+      const parsedDollar = dollarReference !== '' && !Number.isNaN(Number(dollarReference))
+        ? Number(dollarReference)
+        : null;
 
       const payload = {
         client_id: sourceType === 'client' && selectedClientId ? selectedClientId : null,
@@ -468,6 +594,11 @@ export default function QuotesPage() {
         client_name: clientName.trim(),
         client_email: clientEmail.trim() || null,
         client_phone: clientPhone.trim() || null,
+        client_cuit: clientCuit.trim() || null,
+        client_address: clientAddress.trim() || null,
+        client_iva_condition: clientIvaCondition || 'Responsable Inscripto',
+        template_type: templateType || 'standard',
+        dollar_reference: parsedDollar,
         title: title.trim(),
         work_order_type: workOrderType,
         items: formattedItems,
@@ -493,15 +624,38 @@ export default function QuotesPage() {
         return supabase.from('quotes').update(quotePayload).eq('id', editingQuoteId);
       };
 
-      let { error } = await saveQuote(payload);
+      let activePayload = { ...payload };
+      let { error } = await saveQuote(activePayload);
 
-      // Fallback defensivo si la migración 041 aún no fue ejecutada en Supabase
+      // Fallback defensivo si la migración 042 aún no fue ejecutada en Supabase
+      const errMsg042 = String(error?.message || '');
       if (
         error &&
-        (String(error.message || '').includes('cost_total') ||
-          String(error.message || '').includes('estimated_profit'))
+        (errMsg042.includes('client_cuit') ||
+          errMsg042.includes('client_address') ||
+          errMsg042.includes('client_iva_condition') ||
+          errMsg042.includes('template_type') ||
+          errMsg042.includes('dollar_reference'))
       ) {
-        const { cost_total: _ct, estimated_profit: _ep, ...legacyPayload } = payload;
+        const {
+          client_cuit: _cc,
+          client_address: _ca,
+          client_iva_condition: _ci,
+          template_type: _tt,
+          dollar_reference: _dr,
+          ...without042
+        } = activePayload;
+        activePayload = without042;
+        ({ error } = await saveQuote(activePayload));
+      }
+
+      // Fallback defensivo si la migración 041 aún no fue ejecutada en Supabase
+      const errMsg041 = String(error?.message || '');
+      if (
+        error &&
+        (errMsg041.includes('cost_total') || errMsg041.includes('estimated_profit'))
+      ) {
+        const { cost_total: _ct, estimated_profit: _ep, ...legacyPayload } = activePayload;
         ({ error } = await saveQuote(legacyPayload));
       }
 
@@ -528,7 +682,37 @@ export default function QuotesPage() {
   // Descarga PDF
   const handleDownloadPDF = async (quote) => {
     try {
-      await openAndDownloadPDF(generateQuotePDF(quote));
+      const enrichedQuote = {
+        ...quote,
+        client_cuit: quote.client_cuit || quote.client?.cuit || null,
+        client_address: quote.client_address || quote.client?.address || null,
+        contact_name: quote.contact_name || quote.client?.contact_name || null,
+      };
+
+      let pdfOptions = {};
+      if (enrichedQuote.template_type === 'maintenance_annual' && enrichedQuote.client_id) {
+        const { data: plantsData } = await supabase
+          .from('plants')
+          .select('id, name, address, floor, active')
+          .eq('client_id', enrichedQuote.client_id)
+          .neq('active', false)
+          .order('name');
+
+        const plants = plantsData || [];
+        let equipment = [];
+        if (plants.length > 0) {
+          const { data: eqData } = await supabase
+            .from('equipment')
+            .select('id, plant_id, type, brand, model, capacity_btu, capacity_tr_fg, active')
+            .in('plant_id', plants.map((p) => p.id))
+            .neq('active', false)
+            .order('plant_id');
+          equipment = eqData || [];
+        }
+        pdfOptions = { plants, equipment };
+      }
+
+      await openAndDownloadPDF(generateQuotePDF(enrichedQuote, pdfOptions));
     } catch (err) {
       console.error('Error generando PDF de presupuesto:', err);
       Swal.fire('Error', 'No se pudo generar el documento PDF.', 'error');
@@ -633,10 +817,11 @@ export default function QuotesPage() {
           .from('clients')
           .insert({
             name: quote.client_name,
+            cuit: quote.client_cuit || null,
             contact_name: quote.client_name,
             contact_phone: quote.client_phone || null,
             contact_email: quote.client_email || null,
-            address: 'A coordinar',
+            address: quote.client_address || 'A coordinar',
             active: true,
           })
           .select()
@@ -669,7 +854,7 @@ export default function QuotesPage() {
           order_number: orderNumber,
           client_id: targetClientId,
           type: quote.work_order_type || 'corrective',
-          scheduled_date: new Date().toISOString().split('T')[0],
+          scheduled_date: getArgentinaDate(),
           status: 'pending',
           checklist_status: 'draft',
           total_amount: quote.total,
@@ -684,15 +869,19 @@ export default function QuotesPage() {
       // 4. Copiar ítems presupuestados como extras en public.extras (conservando cost_price para Job Costing)
       const itemsList = Array.isArray(quote.items) ? quote.items : [];
       if (itemsList.length > 0) {
-        const extrasPayload = itemsList.map((it) => ({
-          work_order_id: newWo.id,
-          description: it.description,
-          quantity: Number(it.quantity) || 1,
-          unit_price: roundCurrency(Number(it.unit_price) || 0),
-          cost_price: roundCurrency(Number(it.cost_price) || 0),
-          billed: false,
-          unit: it.unit || 'unidad',
-        }));
+        const extrasPayload = itemsList.map((it) => {
+          const discountPct = Math.max(0, Math.min(100, Number(it.discount_pct) || 0));
+          const effectiveUnitPrice = roundCurrency((Number(it.unit_price) || 0) * (1 - discountPct / 100));
+          return {
+            work_order_id: newWo.id,
+            description: it.description,
+            quantity: Number(it.quantity) || 1,
+            unit_price: effectiveUnitPrice,
+            cost_price: roundCurrency(Number(it.cost_price) || 0),
+            billed: false,
+            unit: it.unit || 'unidad',
+          };
+        });
         await supabase.from('extras').insert(extrasPayload);
       }
 
@@ -953,6 +1142,7 @@ export default function QuotesPage() {
                         </span>
                         <span className="text-[10px] font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400 block mt-0.5">
                           {WORK_ORDER_TYPE_LABELS[q.work_order_type] || q.work_order_type}
+                          {q.template_type && QUOTE_TEMPLATES[q.template_type] ? ` · ${QUOTE_TEMPLATES[q.template_type].shortLabel}` : ''}
                         </span>
                       </td>
 
@@ -1262,6 +1452,95 @@ export default function QuotesPage() {
                 </div>
               </div>
 
+              {/* Datos Fiscales del Cliente */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 mb-1">
+                    CUIT del Cliente
+                  </label>
+                  <input
+                    type="text"
+                    value={clientCuit}
+                    onChange={(e) => setClientCuit(e.target.value)}
+                    placeholder="Ej. 30-71833250-4"
+                    className="input text-xs w-full font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 mb-1">
+                    Condición frente al IVA
+                  </label>
+                  <select
+                    className="select text-xs w-full"
+                    value={clientIvaCondition}
+                    onChange={(e) => setClientIvaCondition(e.target.value)}
+                  >
+                    {IVA_CONDITIONS.map((cond) => (
+                      <option key={cond} value={cond}>
+                        {cond}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 mb-1">
+                    Domicilio Fiscal / Legal
+                  </label>
+                  <input
+                    type="text"
+                    value={clientAddress}
+                    onChange={(e) => setClientAddress(e.target.value)}
+                    placeholder="Ej. Av. Centenario 77, San Isidro"
+                    className="input text-xs w-full"
+                  />
+                </div>
+              </div>
+
+              {/* Plantilla Oficial de Presupuesto y Dólar Referencia BNA */}
+              <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wide">
+                    Tipo / Plantilla de Presupuesto Oficial
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <label className="text-[11px] font-semibold text-gray-600 dark:text-gray-400 whitespace-nowrap">
+                      Dólar BNA Vendedor $
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="any"
+                      value={dollarReference}
+                      onChange={(e) => handleDollarReferenceChange(e.target.value)}
+                      placeholder="Ej. 1645"
+                      className="input py-1 px-2 text-xs font-mono w-28 bg-white dark:bg-slate-900"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {Object.values(QUOTE_TEMPLATES).map((tpl) => {
+                    const isSelected = templateType === tpl.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => handleSelectTemplate(tpl.id)}
+                        className={`text-left px-3 py-2 rounded-xl border transition-all ${
+                          isSelected
+                            ? 'bg-brand-600 text-white border-brand-600 shadow-xs'
+                            : 'bg-white dark:bg-slate-900 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-slate-700 hover:border-brand-400'
+                        }`}
+                      >
+                        <span className="text-xs font-bold block">{tpl.label}</span>
+                        <span className={`text-[10px] block mt-0.5 ${isSelected ? 'text-brand-100' : 'text-gray-400'}`}>
+                          {tpl.subtitle}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Obra, Tipo y Validez */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="md:col-span-1">
@@ -1293,9 +1572,32 @@ export default function QuotesPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 mb-1">
-                    Válido Hasta
-                  </label>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400">
+                      Válido Hasta (Fecha Vto.)
+                    </label>
+                    <div className="flex items-center gap-1">
+                      {[2, 10, 15].map((days) => {
+                        const targetDate = addDaysArgentina(days);
+                        const isActive = validUntil === targetDate;
+                        return (
+                          <button
+                            key={days}
+                            type="button"
+                            onClick={() => setValidUntil(targetDate)}
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition-colors ${
+                              isActive
+                                ? 'bg-brand-600 text-white border-brand-600'
+                                : 'bg-white dark:bg-slate-900 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-slate-700 hover:border-brand-400'
+                            }`}
+                            title={`Fijar vencimiento en ${days} días (hora Argentina)`}
+                          >
+                            {days} días
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                   <input
                     type="date"
                     required
@@ -1443,13 +1745,14 @@ export default function QuotesPage() {
                 </div>
 
                 {/* Encabezado de Columnas de Ítems (Desktop) */}
-                <div className="hidden md:grid md:grid-cols-12 gap-2 px-2 text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                  <div className="col-span-4 pl-6">Descripción</div>
-                  <div className="col-span-2">Unidad</div>
-                  <div className="col-span-1 text-center">Cant.</div>
-                  <div className="col-span-2">Costo Int. ($)</div>
-                  <div className="col-span-2">P. Unit. Venta ($)</div>
-                  <div className="col-span-1 text-right pr-6">Subtotal</div>
+                <div className="hidden md:grid md:grid-cols-[minmax(0,3.2fr)_1.1fr_0.8fr_1.3fr_1.3fr_0.9fr_1.4fr] gap-2 px-2 text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                  <div className="pl-6">Descripción</div>
+                  <div>Unidad</div>
+                  <div className="text-center">Cant.</div>
+                  <div>Costo Int. ($)</div>
+                  <div>P. Unit. ($)</div>
+                  <div className="text-center">% Dto.</div>
+                  <div className="text-right pr-6">Subtotal</div>
                 </div>
 
                 <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
@@ -1463,9 +1766,9 @@ export default function QuotesPage() {
                     return (
                       <div
                         key={it.id || idx}
-                        className="grid grid-cols-1 md:grid-cols-12 items-center gap-2 p-2 bg-gray-50 dark:bg-slate-800/50 rounded-xl border border-gray-200 dark:border-slate-700"
+                        className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-[minmax(0,3.2fr)_1.1fr_0.8fr_1.3fr_1.3fr_0.9fr_1.4fr] items-center gap-2 p-2 bg-gray-50 dark:bg-slate-800/50 rounded-xl border border-gray-200 dark:border-slate-700"
                       >
-                        <div className="md:col-span-4 flex items-center gap-1.5">
+                        <div className="col-span-2 sm:col-span-3 md:col-span-1 flex items-center gap-1.5">
                           <span className="text-xs font-bold text-gray-400 w-4 text-center shrink-0">
                             {idx + 1}
                           </span>
@@ -1479,11 +1782,11 @@ export default function QuotesPage() {
                           />
                         </div>
 
-                        <div className="md:col-span-2">
+                        <div>
                           <select
                             value={unitValue}
                             onChange={(e) => handleUpdateItem(idx, 'unit', e.target.value)}
-                            className="select py-2 px-2.5 text-xs w-full"
+                            className="select py-2 px-2 text-xs w-full"
                             aria-label="Unidad"
                           >
                             {unitOptions.map((u) => (
@@ -1494,7 +1797,7 @@ export default function QuotesPage() {
                           </select>
                         </div>
 
-                        <div className="md:col-span-1">
+                        <div>
                           <input
                             type="number"
                             min="0.01"
@@ -1507,8 +1810,8 @@ export default function QuotesPage() {
                           />
                         </div>
 
-                        <div className="md:col-span-2 relative">
-                          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-gray-400 pointer-events-none">$</span>
+                        <div className="relative">
+                          <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] text-gray-400 pointer-events-none">$</span>
                           <input
                             type="number"
                             min="0"
@@ -1516,13 +1819,13 @@ export default function QuotesPage() {
                             placeholder="Costo"
                             value={it.cost_price}
                             onChange={(e) => handleUpdateItem(idx, 'cost_price', e.target.value)}
-                            className="input py-2 pl-6 pr-2 text-xs w-full font-mono text-gray-600 dark:text-gray-300"
+                            className="input py-2 pl-5 pr-1.5 text-xs w-full font-mono text-gray-600 dark:text-gray-300"
                             title="Costo interno unitario (no sale en el PDF)"
                           />
                         </div>
 
-                        <div className="md:col-span-2 relative">
-                          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] text-gray-400 pointer-events-none">$</span>
+                        <div className="relative">
+                          <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[11px] text-gray-400 pointer-events-none">$</span>
                           <input
                             type="number"
                             min="0"
@@ -1530,12 +1833,27 @@ export default function QuotesPage() {
                             placeholder="P. Venta"
                             value={it.unit_price}
                             onChange={(e) => handleUpdateItem(idx, 'unit_price', e.target.value)}
-                            className="input py-2 pl-6 pr-2 text-xs w-full font-mono font-semibold"
+                            className="input py-2 pl-5 pr-1.5 text-xs w-full font-mono font-semibold"
                             title="Precio unitario de venta al cliente"
                           />
                         </div>
 
-                        <div className="md:col-span-1 flex items-center justify-end gap-1">
+                        <div className="relative">
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="any"
+                            placeholder="0"
+                            value={it.discount_pct ?? 0}
+                            onChange={(e) => handleUpdateItem(idx, 'discount_pct', e.target.value)}
+                            className="input py-2 pl-1.5 pr-4 text-xs w-full text-right font-mono"
+                            title="Porcentaje de descuento del ítem (% Dto.)"
+                          />
+                          <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] text-gray-400 pointer-events-none">%</span>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-1">
                           <span className="text-xs font-mono font-bold text-gray-900 dark:text-white truncate" title={formatCurrency(it.subtotal)}>
                             {formatCurrency(it.subtotal)}
                           </span>
@@ -1633,15 +1951,26 @@ export default function QuotesPage() {
 
               {/* Notas y Condiciones */}
               <div>
-                <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 mb-1">
-                  Condiciones Comerciales y Observaciones
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400">
+                    Condiciones Comerciales y Observaciones
+                  </label>
+                  {templateType === 'maintenance_annual' && (
+                    <span className="text-[11px] text-brand-600 dark:text-brand-400 font-medium">
+                      El PDF Anual incluirá portada, matriz de 20 tareas, ASHRAE, sucursales/equipos y cláusulas oficiales.
+                    </span>
+                  )}
+                </div>
                 <textarea
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Ej. Forma de pago 50% anticipo y 50% contra entrega. No incluye andamiaje para altura > 4m."
-                  rows={2}
-                  className="input text-xs w-full resize-none"
+                  placeholder={
+                    templateType === 'maintenance_annual'
+                      ? 'Observaciones particulares adicionales (opcional; se sumarán al contrato anual)...'
+                      : 'Ej. Forma de pago 50% anticipo y 50% contra entrega. No incluye andamiaje para altura > 4m.'
+                  }
+                  rows={templateType === 'obra' ? 5 : 3}
+                  className="input text-xs w-full resize-y"
                 />
               </div>
 

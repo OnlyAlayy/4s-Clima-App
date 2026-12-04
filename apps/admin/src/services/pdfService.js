@@ -1,6 +1,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { formatDate } from '@4s-clima/shared/utils';
+import { formatDate, roundCurrency } from '@4s-clima/shared/utils';
 import { EQUIPMENT_TYPE_LABELS, WORK_ORDER_TYPE_LABELS } from '@4s-clima/shared/constants';
 import QRCode from 'qrcode';
 import { generateArcaInvoicePDF } from './arcaInvoicePdf';
@@ -1201,202 +1201,993 @@ export const generateSettlementPDF = async (settlement, technician = {}, items =
  * @param {Object} quote - Registro de public.quotes
  * @returns {Promise<{ doc: jsPDF, fileName: string }>}
  */
-export const generateQuotePDF = async (quote) => {
+const formatMoneyAR = (value) => {
+  const num = Number(value) || 0;
+  return `$${num.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+const formatLongDateAR = (input) => {
+  const d = input ? new Date(input) : new Date();
+  if (Number.isNaN(d.getTime())) return formatDate(new Date());
+  const months = [
+    'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+    'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+  ];
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = months[d.getMonth()] || 'Enero';
+  const year = d.getFullYear();
+  return `${day} de ${month} de ${year}`;
+};
+
+const formatMonthYearAR = (input) => {
+  const d = input ? new Date(input) : new Date();
+  if (Number.isNaN(d.getTime())) return 'Mes Vigente';
+  const months = [
+    'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+    'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+  ];
+  return `${months[d.getMonth()] || 'Enero'} ${d.getFullYear()}`;
+};
+
+const MAINTENANCE_ANNUAL_TASKS = [
+  { item: '1', task: 'VERIFICACIÓN DEL ESTADO DE SUPERFICIES Y ASEO GENERAL DEL EQUIPO', freq: 'M', months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+  { item: '2', task: 'LIMPIEZA DE LA BANDEJA DE CONDENSADO', freq: 'S', months: [1, 7] },
+  { item: '3', task: 'VERIFICACIÓN DE ESTADO DE SERPENTINES, EVAPORADOR Y CONDENSADOR', freq: 'M', months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+  { item: '4', task: 'LIMPIEZA FILTROS DE AIRE', freq: 'M', months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+  { item: '5', task: 'HIDROLAVADO DE CONDENSADOR', freq: 'A', months: [1] },
+  { item: '6', task: 'INSPECCIÓN DE RODAM. DE MOTORES Y VENTILADORES INYECCIÓN', freq: 'M', months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+  { item: '7', task: 'MEDICIÓN Y REGISTRO DE LAS PRESIONES DE TRABAJO DEL REFRIGERANTE', freq: 'S', months: [1, 7] },
+  { item: '8', task: 'MEDICIÓN Y REGISTRO TEMPERATURAS DEL AIRE DE INYECCIÓN, RETORNO Y SETPOINT', freq: 'M', months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+  { item: '9', task: 'LUBRICACIÓN RODAMIENTOS DE LOS MOTORES ELÉCTRICOS Y VENT.', freq: 'T', months: [3, 6, 9, 12] },
+  { item: '10', task: 'VERIFIC. MOVIMIENTO LIBRE MOTORES DE LOS VENTILADORES DE CONDENSACIÓN', freq: 'A', months: [1] },
+  { item: '11', task: 'RECAMBIO BATERÍAS CR', freq: 'A', months: [1] },
+  { item: '12', task: 'VERIFICACIÓN FUNCIONAMIENTO DISPOSITIVOS DE PROTECCIÓN DEL EQUIPO', freq: 'A', months: [1] },
+  { item: '13', task: 'LIMPIEZA DE RODETES DE VENTILADORES', freq: 'A', months: [12] },
+  { item: '14', task: 'MEDICIÓN Y REGISTRO DE CONSUMOS ELÉCTRICOS DE LOS MOTORES', freq: 'M', months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+  { item: '15', task: 'REAPRIETE CONEX. ELÉC. PANEL DE FUERZA, CONTROL, MOTORES Y BORNERA COMPR.', freq: 'T', months: [3, 6, 9, 12] },
+  { item: '16', task: 'RECAMBIO DE CORREA MOTOR VENTILADOR EVAPORADOR', freq: 'A', months: [12] },
+  { item: '17', task: 'VERIFICACIÓN DE ESTADO Y RECAMBIO DE CAPACITORES', freq: 'A', months: [12] },
+  { item: '18', task: 'LIMPIEZA DE BOMBAS DE DRENAJE Y VERIFICACIÓN DE CORRECTA MARCHA', freq: 'M', months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] },
+  { item: '19', task: 'DESARME Y MANT. DE CONTACTORES ELÉC. DE PARTIDA COMPR. Y VENTIL.', freq: 'A', months: [12] },
+  { item: '20', task: 'MEDICIÓN Y REGISTRO AISLACIÓN ELÉC. MOTORES DE COMPR. Y VEX Y VIN', freq: 'A', months: [12] },
+];
+
+/**
+ * Propuesta Institucional Multipágina: Mantenimiento Preventivo Anual (Modelo 10-012-26)
+ */
+const generateMaintenanceAnnualPDF = async (quote, options = {}) => {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const logoData = await getBase64ImageFromUrl('/logopngremito.png');
 
-  // 1. Marco exterior sobrio
-  doc.setLineWidth(0.4);
-  doc.rect(10, 10, pageWidth - 20, 277);
+  const marginX = 18;
+  const contentW = pageWidth - marginX * 2;
+  const topStart = 32;
+  const bottomLimit = pageHeight - 32;
+  let y = topStart;
 
-  // 2. Cabecera Institucional
-  doc.setFillColor(15, 23, 42); // slate-900
-  doc.rect(10, 10, pageWidth - 20, 26, 'F');
-
-  doc.setFontSize(16);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(255, 255, 255);
-  doc.text('4S CLIMA', 15, 20);
-
-  doc.setFontSize(7.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(203, 213, 225);
-  doc.text('SILVA WALTER JORGE · CUIT 20-22434754-6', 15, 25);
-  doc.text('INSTALACIONES Y MANTENIMIENTO TÉRMICO INDUSTRIAL', 15, 30);
-
-  doc.setFontSize(11);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(255, 255, 255);
-  doc.text('PRESUPUESTO FORMAL', pageWidth - 15, 20, { align: 'right' });
-
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(226, 232, 240);
-  doc.text(`N°: ${quote.quote_number || 'PRES-0000'}`, pageWidth - 15, 26, { align: 'right' });
-  doc.text(`Emisión: ${formatDate(quote.created_at || new Date())}`, pageWidth - 15, 31, { align: 'right' });
-
-  // 3. Ficha del Cliente y Datos de Obra
-  doc.setDrawColor(226, 232, 240);
-  doc.setFillColor(248, 250, 252);
-  doc.rect(14, 40, pageWidth - 28, 28, 'FD');
-
-  doc.setTextColor(30, 41, 59);
-  doc.setFontSize(8.5);
-
-  // Helper de impresión continua (etiqueta bold + valor normal con espaciado natural)
-  const printInlineField = (label, value, x, y, maxW) => {
-    doc.setFont('helvetica', 'bold');
-    doc.text(label, x, y);
-    const labelW = doc.getTextWidth(label);
-    const valX = x + labelW + 1.8; // Espaciado natural estándar tras los dos puntos
-    doc.setFont('helvetica', 'normal');
-    const safeVal = String(value || '-');
-    const availW = Math.max(15, maxW - labelW - 2);
-    const lines = doc.splitTextToSize(safeVal, availW);
-    doc.text(lines[0] || '-', valX, y);
+  const ensureSpace = (needed = 12) => {
+    if (y + needed > bottomLimit) {
+      doc.addPage();
+      y = topStart;
+    }
   };
 
-  // Columna Izquierda: Cliente
-  const leftX = 18;
-  const leftMaxW = (pageWidth / 2) - leftX - 4;
-  printInlineField('CLIENTE / EMPRESA:', quote.client_name || 'Cliente Particular', leftX, 47, leftMaxW);
-  printInlineField('TELÉFONO:', quote.client_phone || '-', leftX, 54, leftMaxW);
-  printInlineField('CORREO:', quote.client_email || '-', leftX, 61, leftMaxW);
+  const drawSectionHeading = (title) => {
+    ensureSpace(14);
+    y += 2;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(133, 123, 62); // tono oliva institucional
+    doc.text(title, marginX, y);
+    y += 2;
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.25);
+    doc.line(marginX, y, pageWidth - marginX, y);
+    y += 5;
+  };
 
-  // Columna Derecha: Obra / Servicio
-  const rightX = pageWidth / 2 + 5;
-  const rightMaxW = pageWidth - 14 - rightX - 4;
+  const writeWrappedParagraph = (text, opts = {}) => {
+    const fontSize = opts.fontSize || 9.2;
+    const lineHeight = opts.lineHeight || 4.6;
+    const style = opts.style || 'normal';
+    const color = opts.color || [30, 41, 59];
+    const indent = opts.indent || 0;
+    const spacingAfter = opts.spacingAfter ?? 2.8;
 
-  const typeLabel = WORK_ORDER_TYPE_LABELS[quote.work_order_type] || quote.work_order_type || 'Mantenimiento';
-  printInlineField('TIPO DE TRABAJO:', typeLabel, rightX, 47, rightMaxW);
-  printInlineField('VALIDEZ COMERCIAL:', quote.valid_until ? formatDate(quote.valid_until) : '15 días corridos', rightX, 54, rightMaxW);
-  printInlineField('TÍTULO / ASUNTO:', quote.title || 'Servicio de Climatización', rightX, 61, rightMaxW);
+    doc.setFont('helvetica', style);
+    doc.setFontSize(fontSize);
+    doc.setTextColor(...color);
 
-  let currentY = 74;
+    const lines = doc.splitTextToSize(String(text || ''), contentW - indent);
+    lines.forEach((line) => {
+      ensureSpace(lineHeight + 1);
+      doc.text(line, marginX + indent, y);
+      y += lineHeight;
+    });
+    y += spacingAfter;
+  };
 
-  // 4. Tabla de Ítems / Materiales / Servicios
+  const formatEquipmentTypeLabel = (rawType) => {
+    if (!rawType) return 'Equipo';
+    if (EQUIPMENT_TYPE_LABELS[rawType]) return EQUIPMENT_TYPE_LABELS[rawType];
+    const normalized = String(rawType).toLowerCase();
+    if (EQUIPMENT_TYPE_LABELS[normalized]) return EQUIPMENT_TYPE_LABELS[normalized];
+    return String(rawType)
+      .replace(/_/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+  };
+
+  const writeLabeledBullet = (label, body) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.2);
+    const labelText = `${label} `;
+    const fullText = `${labelText}${body}`;
+    const lines = doc.splitTextToSize(fullText, contentW);
+    const lineHeight = 4.6;
+
+    if (lines.length <= 5) {
+      ensureSpace(lines.length * lineHeight + 2);
+    }
+
+    lines.forEach((line, idx) => {
+      ensureSpace(lineHeight + 1);
+      if (idx === 0) {
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(15, 23, 42);
+        const firstPart = line.slice(0, Math.min(line.length, labelText.length));
+        const restPart = line.slice(firstPart.length);
+        doc.text(firstPart, marginX, y);
+        const offsetW = doc.getTextWidth(firstPart);
+        if (restPart) {
+          doc.setFont('helvetica', 'normal');
+          doc.setTextColor(30, 41, 59);
+          doc.text(restPart, marginX + offsetW, y);
+        }
+      } else {
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(30, 41, 59);
+        doc.text(line, marginX, y);
+      }
+      y += lineHeight;
+    });
+    y += 2.2;
+  };
+
+  // --- SECCIÓN 1: PORTADA / DESTINATARIO / MODALIDAD ---
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.5);
+  doc.setTextColor(30, 41, 59);
+  doc.text(`Buenos Aires, ${formatLongDateAR(quote.created_at || new Date())}.`, pageWidth - marginX, y, { align: 'right' });
+  y += 6;
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Señores:', marginX, y);
+  y += 6;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.8);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`Nombre del Cliente: ${quote.client_name || 'Cliente Particular'}`, marginX, y);
+  y += 5;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9.2);
+  doc.setTextColor(30, 41, 59);
+
+  if (quote.client_cuit || quote.client_iva_condition) {
+    const fiscalStr = [
+      quote.client_cuit ? `CUIT: ${quote.client_cuit}` : null,
+      quote.client_iva_condition ? `Cond. IVA: ${quote.client_iva_condition}` : null,
+    ].filter(Boolean).join('   |   ');
+    doc.text(fiscalStr, marginX, y);
+    y += 4.8;
+  }
+
+  if (quote.client_address) {
+    const addrLines = doc.splitTextToSize(`Domicilio: ${quote.client_address}`, contentW);
+    addrLines.forEach((ln) => {
+      doc.text(ln, marginX, y);
+      y += 4.6;
+    });
+  }
+
+  const contactParts = [
+    quote.contact_name ? `Att. ${quote.contact_name}` : null,
+    quote.client_phone ? `Tel: ${quote.client_phone}` : null,
+    quote.client_email ? quote.client_email : null,
+  ].filter(Boolean);
+  if (contactParts.length > 0) {
+    doc.text(contactParts.join(' · '), marginX, y);
+    y += 4.8;
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.text('Propuesta Mantenimiento Preventivo Anual', marginX, y);
+  if (quote.title && !String(quote.title).toLowerCase().includes('mantenimiento preventivo anual')) {
+    y += 4.8;
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Referencia: ${quote.title}`, marginX, y);
+  }
+  y += 3;
+  doc.setDrawColor(100, 116, 139);
+  doc.setLineWidth(0.35);
+  doc.line(marginX, y, marginX + 45, y);
+  y += 6;
+
+  writeWrappedParagraph(
+    'De acuerdo a lo solicitado cotizamos en un todo de acuerdo con el relevamiento realizado las tareas de mantenimiento anual preventivo:'
+  );
+
+  drawSectionHeading('MODALIDAD');
+
+  writeWrappedParagraph(
+    'Se adoptará la modalidad de mantenimiento preventivo programado ANUAL, con provisión de Mano de Obra total, herramientas, máquinas herramientas, movilidad y productos químicos para limpieza; contando con una dotación de 2 (dos) técnicos para el servicio, pareja compuesta por oficial y ayudante, desarrollando tareas de Lunes a Viernes de 9 a 18 hs. Sujeto a la planificación mensual y coordinación previa.'
+  );
+  writeWrappedParagraph(
+    'La propuesta incluye 1 (una) Visita Mensual, la duración de las tareas estará de acuerdo a la programación anual de actividades y a la demanda de tiempo que corresponda a la tarea especificada.'
+  );
+
+  // Detalle de Sucursales y Equipos (desde Supabase plants/equipment o ítems cargados)
+  const plants = Array.isArray(options.plants) ? options.plants : [];
+  const equipmentList = Array.isArray(options.equipment) ? options.equipment : [];
+  const quoteItems = Array.isArray(quote.items) ? quote.items : [];
+
+  if (plants.length > 0 || equipmentList.length > 0) {
+    const branchCount = plants.length || 1;
+    writeWrappedParagraph(
+      `Trabajamos sobre la cantidad de ${branchCount} ${branchCount === 1 ? 'sucursal / planta' : 'sucursales'}, totalizando ${equipmentList.length} equipo(s) de diversas capacidades, de acuerdo al siguiente detalle:`,
+      { spacingAfter: 2 }
+    );
+
+    const eqByPlant = new Map();
+    equipmentList.forEach((eq) => {
+      const pid = eq.plant_id || '__sin_planta__';
+      if (!eqByPlant.has(pid)) eqByPlant.set(pid, []);
+      eqByPlant.get(pid).push(eq);
+    });
+
+    const branchRows = [];
+    plants.forEach((p) => {
+      const pEqs = eqByPlant.get(p.id) || [];
+      const branchLabel = [p.name, p.address].filter(Boolean).join(' - ');
+      if (pEqs.length === 0) {
+        branchRows.push([branchLabel || 'Sucursal', 'Equipos según relevamiento técnico']);
+      } else {
+        // Agrupar equipos equivalentes dentro de la misma sucursal para claridad visual
+        const grouped = new Map();
+        pEqs.forEach((eq) => {
+          const typeLabel = formatEquipmentTypeLabel(eq.type);
+          const capStr = eq.capacity_btu
+            ? `${Number(eq.capacity_btu).toLocaleString('es-AR')} FC/BTU`
+            : (eq.capacity_tr_fg ? `${eq.capacity_tr_fg} TR/FG` : '');
+          const modelStr = [eq.brand, eq.model].filter(Boolean).join(' ');
+          const descKey = [typeLabel, modelStr, capStr].filter(Boolean).join(' · ');
+          grouped.set(descKey, (grouped.get(descKey) || 0) + 1);
+        });
+        const detailLines = Array.from(grouped.entries()).map(
+          ([desc, qty]) => `Cantidad ${qty} - ${desc}`
+        );
+        branchRows.push([branchLabel || 'Sucursal', detailLines.join('\n')]);
+      }
+    });
+
+    if (eqByPlant.has('__sin_planta__')) {
+      const orphanEqs = eqByPlant.get('__sin_planta__');
+      branchRows.push([
+        'Planta / Sede Principal',
+        orphanEqs
+          .map((eq) => {
+            const typeLabel = formatEquipmentTypeLabel(eq.type);
+            const capStr = eq.capacity_btu ? `${Number(eq.capacity_btu).toLocaleString('es-AR')} FC` : (eq.capacity_tr_fg ? `${eq.capacity_tr_fg} TR` : '');
+            return [typeLabel, eq.brand, eq.model, capStr].filter(Boolean).join(' · ');
+          })
+          .join('\n')
+      ]);
+    }
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: marginX, right: marginX, top: topStart, bottom: 32 },
+      head: [['Sucursal / Domicilio', 'Detalle de Equipos Relevados']],
+      body: branchRows,
+      theme: 'plain',
+      headStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontSize: 8.5, fontStyle: 'bold' },
+      styles: { fontSize: 8.2, cellPadding: 2.2, textColor: [30, 41, 59] },
+      columnStyles: {
+        0: { cellWidth: 68, fontStyle: 'bold' },
+        1: { cellWidth: 'auto' },
+      },
+    });
+    y = doc.lastAutoTable.finalY + 4;
+  } else if (quoteItems.length > 0) {
+    writeWrappedParagraph(
+      'Detalle de sucursales / alcance de equipos contemplados en el presente presupuesto:',
+      { spacingAfter: 2 }
+    );
+    autoTable(doc, {
+      startY: y,
+      margin: { left: marginX, right: marginX, top: topStart, bottom: 32 },
+      head: [['Sucursal / Servicio Cotizado', 'Unidad', 'Cant.']],
+      body: quoteItems.map((it) => [
+        it.description || 'Servicio de mantenimiento',
+        it.unit || 'unidad',
+        String(it.quantity || 1),
+      ]),
+      theme: 'plain',
+      headStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontSize: 8.5, fontStyle: 'bold' },
+      styles: { fontSize: 8.2, cellPadding: 2, textColor: [30, 41, 59] },
+      columnStyles: {
+        0: { cellWidth: 'auto', fontStyle: 'bold' },
+        1: { cellWidth: 26, halign: 'center' },
+        2: { cellWidth: 18, halign: 'center' },
+      },
+    });
+    y = doc.lastAutoTable.finalY + 4;
+  }
+
+  writeWrappedParagraph(
+    'De acuerdo al relevamiento realizado y al historial técnico de intervenciones, determinamos que el 80% de las fallas encontradas derivan de la falta de mantenimiento y limpieza de las unidades. Incluso en parques con promedio de uso de 3 a 5 años, se detectan fallas recurrentes por falta de limpieza de serpentinas, tanto en evaporadores como en condensadores.'
+  );
+
+  // --- SECCIÓN 2: JUSTIFICACIÓN ASHRAE Y METODOLOGÍA ---
+  ensureSpace(45);
+  writeWrappedParagraph(
+    'Está comprobado por ensayos realizados en ASHRAE (American Society of Heating, Refrigerating and Air-Conditioned Engineers) que el correcto mantenimiento de equipos reduce consumos energéticos en promedios anuales de hasta el 25% (STD 90.1 versiones del 2007 a 2020) (Guideline 4-1993).'
+  );
+  writeWrappedParagraph(
+    'Por otra parte se reduce notoriamente el riesgo de propagación de enfermedades tales como afecciones de vías respiratorias, legionelosis, etc. (STD 62.1 2007 a 2022) (Guideline 12-2000), mejorando notablemente los porcentajes de ausentismo anuales de los empleados y logrando los estándares de confort que promueven una mejor experiencia de compra y permanencia del cliente.'
+  );
+
+  drawSectionHeading('METODOLOGÍA');
+  writeWrappedParagraph(
+    'Se prevén realizar tareas de distinta complejidad y distintas especificidades, las tareas se dividirán en:',
+    { spacingAfter: 2 }
+  );
+  ['TAREAS MENSUALES (M)', 'TAREAS TRIMESTRALES (T)', 'TAREAS SEMESTRALES (S)', 'TAREAS ANUALES (A)'].forEach((lvl) => {
+    ensureSpace(5);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(30, 41, 59);
+    doc.text(`• ${lvl}`, marginX + 2, y);
+    y += 4.8;
+  });
+  y += 3;
+
+  // --- SECCIÓN 3: MATRIZ ANUAL DE 20 TAREAS ---
+  if (y > 95) {
+    doc.addPage();
+    y = topStart;
+  }
+
+  const matrixBody = MAINTENANCE_ANNUAL_TASKS.map((row) => {
+    const monthCells = Array.from({ length: 12 }, (_, idx) => (row.months.includes(idx + 1) ? 'X' : ''));
+    return [row.item, row.task, row.freq, ...monthCells];
+  });
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: 14, right: 14, top: topStart, bottom: 32 },
+    head: [
+      [
+        { content: 'ITEM', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: 'ACTIVIDAD', rowSpan: 2, styles: { halign: 'left', valign: 'middle' } },
+        { content: 'FREC.', rowSpan: 2, styles: { halign: 'center', valign: 'middle' } },
+        { content: 'MES', colSpan: 12, styles: { halign: 'center' } },
+      ],
+      ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'],
+    ],
+    body: matrixBody,
+    theme: 'grid',
+    headStyles: {
+      fillColor: [241, 245, 249],
+      textColor: [15, 23, 42],
+      fontSize: 6.5,
+      fontStyle: 'bold',
+      lineColor: [71, 85, 105],
+      lineWidth: 0.2,
+    },
+    styles: {
+      fontSize: 6.2,
+      cellPadding: 1.2,
+      textColor: [15, 23, 42],
+      lineColor: [100, 116, 139],
+      lineWidth: 0.18,
+      valign: 'middle',
+    },
+    columnStyles: {
+      0: { cellWidth: 9, halign: 'center' },
+      1: { cellWidth: 'auto', halign: 'left' },
+      2: { cellWidth: 10, halign: 'center', fontStyle: 'bold' },
+      ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [3 + i, { cellWidth: 6.5, halign: 'center', fontStyle: 'bold' }])),
+    },
+    didParseCell: (data) => {
+      if (data.section === 'body' && data.column.index >= 3) {
+        const freq = data.row.raw?.[2];
+        const hasX = data.cell.raw === 'X';
+        if (freq === 'M') {
+          data.cell.styles.fillColor = [250, 204, 21]; // amarillo M
+        } else {
+          data.cell.styles.fillColor = [14, 165, 233]; // celeste/azul T/S/A
+        }
+        if (!hasX) {
+          data.cell.text = [''];
+        }
+      }
+    },
+  });
+
+  y = doc.lastAutoTable.finalY + 6;
+
+  // --- CONDICIONES OPERATIVAS Y EMERGENCIAS ---
+  writeLabeledBullet('HORARIOS:', 'Las tareas se realizarán de Lun a Vie de 9 a 18.00 hs.');
+  writeLabeledBullet('SEGUIMIENTO:', 'Gestión, asignación y seguimiento de casos mediante nuestra aplicación móvil.');
+  writeLabeledBullet(
+    'DOTACIÓN:',
+    'Las tareas de campo se realizarán por una pareja de técnicos (Oficial + Ayudante). Las tareas administrativas en nuestras oficinas se realizan por 1 (una) administrativa de servicios, apta para recibir y procesar los pedidos del cliente interno, generar reportes, presupuestos y la comunicación operativa.'
+  );
+  writeLabeledBullet('EQUIPAMIENTO:', 'Los técnicos contarán con Herramientas y Equipamiento necesario para desarrollar las tareas.');
+  writeLabeledBullet(
+    'PROGRAMA H&S:',
+    'Nuestra empresa cuenta con un plan de H&S de tareas comunes y repetitivas, que será adaptado en caso de ser necesario a los diversos sitios a intervenir. En caso de presentarse la imposibilidad de realizar alguna tarea por riesgo de integridad física del personal, el evento será informado con el fin de realizar las mejoras necesarias.'
+  );
+  writeLabeledBullet(
+    'ELEMENTOS DE PROTECCIÓN PERSONAL:',
+    'El personal dispondrá del EPP requerido para cada intervención; en algún caso particular se dispondrá en el sitio de EPP para tareas puntuales como el caso de arnés de seguridad para tareas en altura o elementos específicos.'
+  );
+  writeLabeledBullet(
+    'INSUMOS:',
+    'La propuesta incluye la provisión de los productos químicos para las tareas de limpieza y lavado de las unidades, de acuerdo al cronograma de tareas.'
+  );
+  writeLabeledBullet(
+    'CONSUMIBLES:',
+    'Elementos tales como gases refrigerantes, repuestos, filtros descartables, correas, capacitores y materiales consumibles necesarios para realizar las tareas de mantenimiento NO están INCLUIDOS en el presente. En estos casos proveeremos una lista de precios guía de materiales consumibles para conocimiento del cliente.'
+  );
+  writeLabeledBullet(
+    'TRABAJOS ADICIONALES:',
+    'De los reportes de visita mensual se pueden desprender tareas específicas que no están incluidas en el presente; estas tareas se cotizarán oportunamente y se entregará una lista de precios guía para tareas comunes con precios diferenciales por realizarse bajo el contexto de un contrato de mantenimiento.'
+  );
+  writeLabeledBullet(
+    'EMERGENCIAS:',
+    'El presente incluye 1 (una) visita de emergencia anual SIN CARGO. Se definen como emergencias las fallas derivadas de problemas termomecánicos o electrónicos de los equipos, no contándose dentro de estas visitas problemas derivados de mala operación del cliente interno ni problemas ajenos al equipo (provisión de Energía Eléctrica y/o Gas Natural), en cuyo caso la visita tendrá costo. Las visitas de emergencia extras a las incluidas se cuantificarán en horas hombre y materiales utilizados, ajustándose con el índice CAC para materiales y mano de obra, con variaciones de costo por trabajos fuera de horario, días no laborables o feriados. Las emergencias se atenderán de Lun a Vie de 9.00 a 18.00 hs y Sáb de 9.00 a 13.00 hs dentro del plazo de 24/48 hs de recibido el llamado.'
+  );
+
+  // --- SECCIÓN 4: PROPUESTA COMERCIAL, FORMA DE PAGO, PLAZO Y EXCLUSIONES ---
+  drawSectionHeading('PROPUESTA COMERCIAL');
+
+  const subtotal = Number(quote.subtotal) || 0;
+  const ivaRate = Number(quote.iva_rate) || 0;
+  const total = Number(quote.total) || subtotal;
+  const ivaTxt = ivaRate > 0 ? `+ IVA (${ivaRate}%) mensuales (Total con IVA: ${formatMoneyAR(total)})` : 'mensuales (IVA incluido / exento)';
+
+  writeWrappedParagraph(
+    `Por las tareas mensuales enumeradas, cotizamos ${formatMoneyAR(subtotal)} ${ivaTxt}.`
+  );
+
+  if (quoteItems.length > 0) {
+    autoTable(doc, {
+      startY: y,
+      margin: { left: marginX, right: marginX, top: topStart, bottom: 32 },
+      head: [['Descripción', 'Cant.', 'P. Unit.', '% Dto.', 'Subtotal Neto']],
+      body: quoteItems.map((it) => {
+        const q = Number(it.quantity) || 1;
+        const p = Number(it.unit_price) || 0;
+        const d = Math.max(0, Math.min(100, Number(it.discount_pct) || 0));
+        const sub = it.subtotal !== undefined && it.subtotal !== null ? Number(it.subtotal) : roundCurrency(q * p * (1 - d / 100));
+        return [
+          it.description || 'Abono mensual de mantenimiento preventivo',
+          `${q} ${it.unit || 'u.'}`,
+          formatMoneyAR(p),
+          `${d.toFixed(2)}%`,
+          formatMoneyAR(sub),
+        ];
+      }),
+      theme: 'grid',
+      headStyles: { fillColor: [219, 234, 254], textColor: [15, 23, 42], fontSize: 8, fontStyle: 'bold' },
+      styles: { fontSize: 7.8, cellPadding: 2, textColor: [30, 41, 59] },
+      columnStyles: {
+        0: { cellWidth: 'auto' },
+        1: { cellWidth: 22, halign: 'center' },
+        2: { cellWidth: 28, halign: 'right' },
+        3: { cellWidth: 16, halign: 'right' },
+        4: { cellWidth: 30, halign: 'right', fontStyle: 'bold' },
+      },
+    });
+    y = doc.lastAutoTable.finalY + 5;
+  }
+
+  writeWrappedParagraph(
+    'El acuerdo contempla una vigencia anual por período de servicio, contabilizando 12 meses de corrido a partir de la fecha de inicio, independiente del año calendario.'
+  );
+
+  drawSectionHeading('FORMA DE PAGO');
+  const dollarVal = Number(quote.dollar_reference) || 0;
+  const dollarPhrase = dollarVal > 0
+    ? `Tomando como valor de referencia de ajustes el Dólar tipo vendedor Banco Nación a $${dollarVal.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} /U$D.`
+    : 'Tomando como valor de referencia de ajustes el Dólar tipo vendedor Banco Nación vigente al cierre de la emisión.';
+  const ipcMonth = formatMonthYearAR(quote.created_at || new Date());
+
+  writeWrappedParagraph('El abono se pagará de manera mensual a mes adelantado 7 días ff.');
+  writeWrappedParagraph(`El abono tiene su valor en Pesos Argentinos. ${dollarPhrase}`);
+  writeWrappedParagraph(
+    `Los ajustes se realizan mensualmente considerando el índice de referencia IPC, tomando como referencia de inicio el valor IPC ${ipcMonth} para la mano de obra. En caso de que la cotización del dólar oficial tenga variaciones en su cotización (+3%) en el transcurso del contrato, se deberá ajustar el presente, dado que estas variaciones impactan de manera directa sobre los valores de inflación.`
+  );
+  writeWrappedParagraph(
+    'El presente presupuesto se recotiza semestralmente de acuerdo a la evolución del índice inflacionario; en caso de que se produzca un gap superior al 7% del índice de ajuste (IPC), se recotizará el presente.'
+  );
+
+  if (quote.notes && String(quote.notes).trim()) {
+    drawSectionHeading('OBSERVACIONES PARTICULARES');
+    String(quote.notes)
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .forEach((paragraph) => {
+        if (!paragraph.trim()) {
+          y += 2;
+        } else {
+          writeWrappedParagraph(paragraph.trim(), { spacingAfter: 2 });
+        }
+      });
+  }
+
+  drawSectionHeading('PLAZO DE INICIO');
+  writeWrappedParagraph(
+    'El período de implementación de los servicios podrá estar disponible a partir de los 5/10 días hábiles de contratado el servicio.'
+  );
+
+  drawSectionHeading('EXCLUSIONES');
+  const exclusions = [
+    '- Provisión de repuestos y/o reparaciones que no sean las explícitamente indicadas.',
+    '- Retiro de frentes decorativos, mobiliario, cartelería y señalética, estructuras, etc., para tener acceso de trabajo a unidades evaporadoras y condensadoras.',
+    '- Identificación de llaves termomagnéticas de cada uno de los equipos, para realizar cortes de energía en el tiempo que se realizan las tareas.',
+    '- Provisión de gas refrigerante, en caso de ser necesario.',
+    '- Ayuda de gremios, tareas de albañilería, electricidad, carpintería, pintura y decoración.',
+    '- Lugar de acopio seguro de materiales en sitios.',
+    'Todo otro ítem no debidamente especificado en el presente presupuesto.',
+  ];
+  exclusions.forEach((ex) => writeWrappedParagraph(ex, { spacingAfter: 1.5 }));
+
+  drawSectionHeading('VALIDEZ DE LA OFERTA');
+  const validStr = quote.valid_until
+    ? `10 días / hasta el ${formatDate(quote.valid_until)} (vencida esta fecha se realizará una nueva tasación del presupuesto).`
+    : '10 días (vencida esta fecha se realizará una nueva tasación del presupuesto).';
+  writeWrappedParagraph(validStr, { spacingAfter: 8 });
+
+  // Firma institucional
+  ensureSpace(22);
+  doc.setDrawColor(148, 163, 184);
+  doc.setLineWidth(0.35);
+  doc.line(marginX, y + 6, marginX + 64, y + 6);
+  doc.line(pageWidth - marginX - 64, y + 6, pageWidth - marginX, y + 6);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(15, 23, 42);
+  doc.text('4S CLIMA - SILVA WALTER JORGE', marginX + 32, y + 11, { align: 'center' });
+  doc.text('CONFORMIDAD DEL CLIENTE', pageWidth - marginX - 32, y + 11, { align: 'center' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text('División Mantenimiento y Climatización', marginX + 32, y + 15, { align: 'center' });
+  doc.text('Firma, Aclaración y Fecha', pageWidth - marginX - 32, y + 15, { align: 'center' });
+
+  // --- CROMO EN TODAS LAS PÁGINAS (Encabezado y Pie Institucional 4S Clima / Carrier) ---
+  const totalPages = doc.internal.getNumberOfPages();
+  for (let i = 1; i <= totalPages; i += 1) {
+    doc.setPage(i);
+
+    // Encabezado superior
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`PRESUPUESTO N°: ${quote.quote_number || '10-012-26'}`, marginX, 16);
+
+    if (logoData?.dataUrl) {
+      const logoH = 16;
+      const logoW = Math.min(24, logoH * (logoData.ratio || 1));
+      doc.addImage(logoData.dataUrl, 'PNG', pageWidth - marginX - logoW, 9, logoW, logoH);
+    } else {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(12);
+      doc.setTextColor(51, 65, 85);
+      doc.text('4S CLIMA', pageWidth - marginX, 16, { align: 'right' });
+    }
+
+    // Pie de página institucional
+    const footerY = pageHeight - 22;
+    doc.setDrawColor(100, 116, 139);
+    doc.setLineWidth(0.7);
+    doc.line(74, footerY - 3, pageWidth - marginX, footerY - 3);
+
+    // Distintivo Carrier - Turn to the experts
+    doc.setFillColor(29, 78, 216);
+    doc.roundedRect(marginX, footerY - 1, 22, 6.5, 3, 3, 'F');
+    doc.setFont('helvetica', 'bolditalic');
+    doc.setFontSize(8);
+    doc.setTextColor(255, 255, 255);
+    doc.text('Carrier', marginX + 11, footerY + 3.4, { align: 'center' });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.2);
+    doc.setTextColor(37, 99, 235);
+    doc.text('Turn to the experts', marginX + 11, footerY + 8.5, { align: 'center' });
+
+    // Recuadro Dirección Central
+    doc.setDrawColor(71, 85, 105);
+    doc.setLineWidth(0.35);
+    doc.rect(74, footerY, pageWidth - marginX - 74, 12);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(30, 41, 59);
+    doc.text('Av. Córdoba 1432 8B - CABA - Buenos Aires - ARG', 78, footerY + 7.2);
+
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Página ${i} de ${totalPages}`, pageWidth - marginX, pageHeight - 5, { align: 'right' });
+  }
+
+  const cleanNumber = (quote.quote_number || 'PRES-ANUAL').replace(/[\s/\\:]+/g, '_');
+  const cleanClient = (quote.client_name || 'Cliente').replace(/[\s/\\:]+/g, '_');
+  const fileName = `Propuesta_Mantenimiento_Anual_${cleanNumber}_${cleanClient}.pdf`;
+  return savePDF(doc, fileName);
+};
+
+export const generateQuotePDF = async (quote, options = {}) => {
+  if (quote?.template_type === 'maintenance_annual') {
+    return generateMaintenanceAnnualPDF(quote, options);
+  }
+
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const logoData = await getBase64ImageFromUrl('/logopngremito.png');
+
+  const marginX = 14;
+  const contentW = pageWidth - marginX * 2;
+
+  // 1. Cabecera Oficial 4S Clima (Alineada a Modelos Reales 314 y 315)
+  let leftY = 14;
+  if (logoData?.dataUrl) {
+    const logoH = 18;
+    const logoW = Math.min(26, logoH * (logoData.ratio || 1));
+    doc.addImage(logoData.dataUrl, 'PNG', marginX, leftY, logoW, logoH);
+    leftY += logoH + 5;
+  } else {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(18);
+    doc.setTextColor(51, 65, 85);
+    doc.text('4S CLIMA', marginX, leftY + 8);
+    leftY += 16;
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Silva Walter Jorge', marginX, leftY);
+
+  leftY += 4.6;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.8);
+  doc.setTextColor(51, 65, 85);
+  doc.text('Responsable Inscripto', marginX, leftY);
+
+  leftY += 4.6;
+  const issuerAddrLines = doc.splitTextToSize(
+    'Vuelta De Obligado 3199 P13 D27, Capital Federal, CABA, Argentina',
+    90
+  );
+  issuerAddrLines.forEach((ln) => {
+    doc.text(ln, marginX, leftY);
+    leftY += 4.2;
+  });
+
+  // Columna derecha: PRESUPUESTO + Datos Fiscales del Emisor
+  const metaLabelX = pageWidth - marginX - 58;
+  const metaValX = pageWidth - marginX - 30;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(15, 23, 42);
+  doc.text('PRESUPUESTO', metaLabelX, 20);
+
+  const metaRows = [
+    ['Número:', String(quote.quote_number || 'PRES-0000')],
+    ['Fecha:', formatDate(quote.created_at || new Date())],
+    ['CUIT:', '20-22434754-6'],
+    ['Ing. Brutos:', '20224347546'],
+    ['Inicio Act.:', '01/03/2022'],
+  ];
+
+  let rightMetaY = 28;
+  doc.setFontSize(8.8);
+  metaRows.forEach(([lbl, val]) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(lbl, metaLabelX, rightMetaY);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(30, 41, 59);
+    doc.text(val, metaValX, rightMetaY);
+    rightMetaY += 4.5;
+  });
+
+  // Línea separadora bajo cabecera
+  let currentY = Math.max(leftY, rightMetaY) + 3;
+  doc.setDrawColor(71, 85, 105);
+  doc.setLineWidth(0.35);
+  doc.line(marginX, currentY, pageWidth - marginX, currentY);
+  currentY += 5.5;
+
+  // 2. Bloque de Datos Fiscales del Cliente
+  const printWrappedField = (label, value, x, startY, labelW, maxValW) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text(label, x, startY);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(30, 41, 59);
+    const lines = doc.splitTextToSize(String(value || '-'), Math.max(20, maxValW));
+    let ly = startY;
+    lines.forEach((ln) => {
+      doc.text(ln, x + labelW, ly);
+      ly += 4.3;
+    });
+    return ly;
+  };
+
+  let cliLeftY = currentY;
+  cliLeftY = printWrappedField('Sr. (es):', quote.client_name || 'Cliente Particular', marginX, cliLeftY, 21, 78);
+  cliLeftY += 1;
+  cliLeftY = printWrappedField('Domicilio:', quote.client_address || '-', marginX, cliLeftY, 21, 78);
+
+  if (quote.client_phone || quote.client_email) {
+    cliLeftY += 1;
+    const contactVal = [
+      quote.client_phone ? `Tel: ${quote.client_phone}` : null,
+      quote.client_email ? quote.client_email : null,
+    ].filter(Boolean).join(' · ');
+    cliLeftY = printWrappedField('Contacto:', contactVal, marginX, cliLeftY, 21, 78);
+  }
+
+  let cliRightY = currentY;
+  const rightColX = pageWidth / 2 + 12;
+  cliRightY = printWrappedField('CUIT:', quote.client_cuit || '-', rightColX, cliRightY, 21, 56);
+  cliRightY += 1;
+  cliRightY = printWrappedField(
+    'Cond. IVA:',
+    quote.client_iva_condition || 'Responsable Inscripto',
+    rightColX,
+    cliRightY,
+    21,
+    56
+  );
+
+  currentY = Math.max(cliLeftY, cliRightY) + 2.5;
+  doc.setDrawColor(71, 85, 105);
+  doc.setLineWidth(0.35);
+  doc.line(marginX, currentY, pageWidth - marginX, currentY);
+  currentY += 5;
+
+  // 3. Franja Moneda y Fecha de Vencimiento (+ Referencia/Dólar)
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.8);
+  doc.setTextColor(15, 23, 42);
+  doc.text('Moneda:', marginX, currentY);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(30, 41, 59);
+  const dollarSuffix = Number(quote.dollar_reference) > 0
+    ? ` (Dólar BNA: $${Number(quote.dollar_reference).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`
+    : '';
+  doc.text(`Pesos Argentinos${dollarSuffix}`, marginX + 18, currentY);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(15, 23, 42);
+  doc.text('Fecha Vto.:', rightColX, currentY);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(30, 41, 59);
+  doc.text(quote.valid_until ? formatDate(quote.valid_until) : '-', rightColX + 21, currentY);
+
+  currentY += 5;
+  if (quote.title) {
+    const typeLabel = WORK_ORDER_TYPE_LABELS[quote.work_order_type] || quote.work_order_type || '';
+    const refText = typeLabel ? `${quote.title} (${typeLabel})` : quote.title;
+    currentY = printWrappedField('Referencia:', refText, marginX, currentY, 22, contentW - 22);
+    currentY += 1;
+  }
+
+  // 4. Tabla de Ítems / Materiales / Servicios (con columna % Dto., sin precios de costo internos)
   const items = Array.isArray(quote.items) ? quote.items : [];
-  const tableData = items.map((it, idx) => [
-    String(idx + 1),
-    it.description || 'Ítem sin descripción',
-    String(it.quantity || 1),
-    `$${(Number(it.unit_price) || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}`,
-    `$${(Number(it.subtotal) || (Number(it.quantity || 1) * Number(it.unit_price || 0))).toLocaleString('es-AR', { minimumFractionDigits: 2 })}`
-  ]);
+  const tableData = items.map((it, idx) => {
+    const qty = Number(it.quantity) || 1;
+    const unitPrice = Number(it.unit_price) || 0;
+    const discountPct = Math.max(0, Math.min(100, Number(it.discount_pct) || 0));
+    const rowSubtotal =
+      it.subtotal !== undefined && it.subtotal !== null && it.subtotal !== ''
+        ? Number(it.subtotal)
+        : roundCurrency(qty * unitPrice * (1 - discountPct / 100));
+
+    return [
+      String(idx + 1),
+      it.description || 'Ítem sin descripción',
+      it.unit || 'u.',
+      qty.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+      formatMoneyAR(unitPrice),
+      `${discountPct.toFixed(2)}%`,
+      formatMoneyAR(rowSubtotal),
+    ];
+  });
 
   if (tableData.length === 0) {
     tableData.push([
       '1',
       quote.title || 'Servicio técnico especializado',
-      '1',
-      `$${Number(quote.subtotal || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}`,
-      `$${Number(quote.subtotal || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}`
+      'unidad',
+      '1,00',
+      formatMoneyAR(quote.subtotal || 0),
+      '0.00%',
+      formatMoneyAR(quote.subtotal || 0),
     ]);
   }
 
   autoTable(doc, {
     startY: currentY,
-    margin: { left: 14, right: 14 },
-    head: [['#', 'Descripción del Ítem / Repuesto / Servicio', 'Cant.', 'Precio Unitario', 'Subtotal']],
+    margin: { left: marginX, right: marginX, top: 16, bottom: 20 },
+    head: [[
+      { content: '#', styles: { halign: 'center' } },
+      { content: 'Descripción / Servicio', styles: { halign: 'left' } },
+      { content: 'Unidad', styles: { halign: 'center' } },
+      { content: 'Cant.', styles: { halign: 'right' } },
+      { content: 'Precio', styles: { halign: 'right' } },
+      { content: '% Dto.', styles: { halign: 'right' } },
+      { content: 'Importe', styles: { halign: 'right' } },
+    ]],
     body: tableData,
-    theme: 'grid',
-    headStyles: { fillColor: [51, 65, 85], textColor: [255, 255, 255], fontSize: 8.5, fontStyle: 'bold' },
-    styles: { fontSize: 8, cellPadding: 2.8 },
+    theme: 'plain',
+    headStyles: {
+      fillColor: [219, 234, 254], // celeste institucional 314/315
+      textColor: [15, 23, 42],
+      fontSize: 8.2,
+      fontStyle: 'bold',
+    },
+    styles: {
+      fontSize: 8,
+      cellPadding: 2.5,
+      textColor: [30, 41, 59],
+      lineColor: [226, 232, 240],
+      lineWidth: { bottom: 0.25 },
+    },
     columnStyles: {
-      0: { cellWidth: 10, halign: 'center' },
-      1: { cellWidth: 'auto' },
-      2: { cellWidth: 18, halign: 'center' },
-      3: { cellWidth: 35, halign: 'right' },
-      4: { cellWidth: 38, halign: 'right', fontStyle: 'bold' }
-    }
+      0: { cellWidth: 8, halign: 'center' },
+      1: { cellWidth: 'auto', halign: 'left' },
+      2: { cellWidth: 22, halign: 'center' },
+      3: { cellWidth: 15, halign: 'right' },
+      4: { cellWidth: 27, halign: 'right' },
+      5: { cellWidth: 16, halign: 'right' },
+      6: { cellWidth: 29, halign: 'right', fontStyle: 'bold' },
+    },
   });
 
-  currentY = doc.lastAutoTable.finalY + 6;
+  currentY = doc.lastAutoTable.finalY + 7;
 
-  // 5. Cuadro de Totales y Desglose de IVA
+  // 5. Observaciones / Condiciones Multilínea REAL (Con salto automático de página)
+  if (quote.notes && String(quote.notes).trim()) {
+    const rawParagraphs = String(quote.notes).replace(/\r\n/g, '\n').split('\n');
+    const wrappedLines = [];
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    const notesTextMaxW = contentW - 8;
+
+    rawParagraphs.forEach((p) => {
+      if (!p.trim()) {
+        wrappedLines.push('');
+      } else {
+        const splitP = doc.splitTextToSize(p, notesTextMaxW);
+        splitP.forEach((l) => wrappedLines.push(l));
+      }
+    });
+
+    const lineH = 4.3;
+    const bottomSafe = pageHeight - 24;
+
+    if (currentY + 14 > bottomSafe) {
+      doc.addPage();
+      currentY = 18;
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.8);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Observaciones:', marginX, currentY);
+    currentY += 3;
+
+    let idx = 0;
+    while (idx < wrappedLines.length) {
+      const availH = bottomSafe - currentY - 6;
+      const linesFit = Math.max(1, Math.floor(availH / lineH));
+      const slice = wrappedLines.slice(idx, idx + linesFit);
+      const boxH = slice.length * lineH + 5;
+
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(marginX, currentY, contentW, boxH, 1.5, 1.5, 'FD');
+
+      let lineY = currentY + 4.8;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8.5);
+      doc.setTextColor(30, 41, 59);
+      slice.forEach((ln) => {
+        if (ln) doc.text(ln, marginX + 4, lineY);
+        lineY += lineH;
+      });
+
+      currentY += boxH + 4;
+      idx += slice.length;
+
+      if (idx < wrappedLines.length) {
+        doc.addPage();
+        currentY = 18;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(8.2);
+        doc.setTextColor(71, 85, 105);
+        doc.text('Observaciones (continuación):', marginX, currentY);
+        currentY += 3;
+      }
+    }
+  }
+
+  // 6. Franja de Totales (Bruto / Impuestos / Total al estilo 314-315)
   const subtotal = Number(quote.subtotal) || 0;
   const ivaRate = Number(quote.iva_rate) || 0;
-  const ivaAmount = Number(quote.iva_amount) || (subtotal * (ivaRate / 100));
-  const total = Number(quote.total) || (subtotal + ivaAmount);
+  const ivaAmount = ivaRate > 0 ? Number(quote.iva_amount ?? roundCurrency(subtotal * (ivaRate / 100))) : 0;
+  const total = Number(quote.total) || roundCurrency(subtotal + ivaAmount);
 
-  const boxWidth = 84;
-  const boxHeight = ivaRate > 0 ? 26 : 20;
-  const boxX = pageWidth - 14 - boxWidth;
-  const boxY = currentY;
+  const totalsBarH = 11;
+  if (currentY + totalsBarH + 22 > pageHeight - 16) {
+    doc.addPage();
+    currentY = 20;
+  } else {
+    currentY = Math.max(currentY + 4, 218);
+    if (currentY + totalsBarH + 22 > pageHeight - 16) {
+      doc.addPage();
+      currentY = 20;
+    }
+  }
 
-  doc.setFillColor(248, 250, 252);
-  doc.rect(boxX, boxY, boxWidth, boxHeight, 'F');
-  doc.setDrawColor(203, 213, 225);
-  doc.rect(boxX, boxY, boxWidth, boxHeight, 'D');
+  doc.setFillColor(219, 234, 254);
+  doc.roundedRect(marginX, currentY, contentW, totalsBarH, 2.5, 2.5, 'F');
 
-  doc.setFontSize(8.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(71, 85, 105);
-  doc.text('Subtotal Neto:', boxX + 5, boxY + 6.5);
-  doc.setFont('helvetica', 'bold');
-  doc.text(`$${subtotal.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, boxX + boxWidth - 5, boxY + 6.5, { align: 'right' });
+  const barTextY = currentY + 7;
+  doc.setFontSize(9);
 
   if (ivaRate > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text('Bruto:', marginX + 4, barTextY);
     doc.setFont('helvetica', 'normal');
-    doc.setTextColor(71, 85, 105);
-    doc.text(`IVA (${ivaRate}%):`, boxX + 5, boxY + 13);
-    doc.setFont('helvetica', 'bold');
-    doc.text(`$${ivaAmount.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, boxX + boxWidth - 5, boxY + 13, { align: 'right' });
+    doc.text(formatMoneyAR(subtotal), marginX + 16, barTextY);
 
-    doc.setLineWidth(0.3);
-    doc.setDrawColor(203, 213, 225);
-    doc.line(boxX + 3, boxY + 16, boxX + boxWidth - 3, boxY + 16);
-
-    doc.setFontSize(10.5);
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(15, 23, 42);
-    doc.text('TOTAL COTIZADO:', boxX + 5, boxY + 22.5);
-    doc.setTextColor(22, 101, 52); // emerald-800
-    doc.text(`$${total.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, boxX + boxWidth - 5, boxY + 22.5, { align: 'right' });
+    doc.text(`Impuestos (IVA ${ivaRate}%):`, marginX + contentW * 0.42, barTextY);
+    doc.setFont('helvetica', 'normal');
+    doc.text(formatMoneyAR(ivaAmount), marginX + contentW * 0.42 + 37, barTextY);
   } else {
-    doc.setLineWidth(0.3);
-    doc.setDrawColor(203, 213, 225);
-    doc.line(boxX + 3, boxY + 10, boxX + boxWidth - 3, boxY + 10);
-
-    doc.setFontSize(10.5);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(15, 23, 42);
-    doc.text('TOTAL COTIZADO:', boxX + 5, boxY + 16.5);
-    doc.setTextColor(22, 101, 52);
-    doc.text(`$${total.toLocaleString('es-AR', { minimumFractionDigits: 2 })}`, boxX + boxWidth - 5, boxY + 16.5, { align: 'right' });
+    doc.text('Subtotal Neto:', marginX + 4, barTextY);
+    doc.setFont('helvetica', 'normal');
+    doc.text(formatMoneyAR(subtotal), marginX + 29, barTextY);
   }
 
-  // 6. Condiciones Comerciales y Notas
-  const notesY = boxY + boxHeight + 8;
-  doc.setDrawColor(226, 232, 240);
-  doc.setFillColor(248, 250, 252);
-  const notesBoxH = 34;
-  doc.rect(14, notesY, pageWidth - 28, notesBoxH, 'FD');
-
-  doc.setFontSize(8.5);
   doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
   doc.setTextColor(15, 23, 42);
-  doc.text('CONDICIONES COMERCIALES Y VALIDEZ DE PRECIOS:', 18, notesY + 6);
-
-  doc.setFontSize(7.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(71, 85, 105);
-  const validUntilStr = quote.valid_until ? formatDate(quote.valid_until) : '15 días';
-  doc.text(`• Presupuesto válido hasta el ${validUntilStr}. Precios sujetos a modificación posterior a dicha fecha.`, 18, notesY + 12);
-  doc.text('• La provisión de repuestos e insumos importados queda sujeta a disponibilidad de stock y tipo de cambio.', 18, notesY + 17);
-  doc.text('• La aprobación comercial habilita la coordinación operativa y programación de la Orden de Trabajo.', 18, notesY + 22);
-
-  if (quote.notes) {
-    doc.setFont('helvetica', 'italic');
-    doc.setTextColor(30, 41, 59);
-    const splitNotes = doc.splitTextToSize(`Observaciones: ${quote.notes}`, pageWidth - 36);
-    doc.text(splitNotes[0] || '', 18, notesY + 28);
-  }
+  doc.text(`Total:   ${formatMoneyAR(total)}`, pageWidth - marginX - 4, barTextY, { align: 'right' });
 
   // 7. Espacio de Firmas
-  const signY = 258;
+  const signY = currentY + totalsBarH + 18;
   doc.setDrawColor(148, 163, 184);
-  doc.setLineWidth(0.4);
+  doc.setLineWidth(0.35);
   doc.line(25, signY, 75, signY);
   doc.line(pageWidth - 75, signY, pageWidth - 25, signY);
 
@@ -1411,6 +2202,16 @@ export const generateQuotePDF = async (quote) => {
   doc.text('CONFORMIDAD DEL CLIENTE', pageWidth - 50, signY + 4, { align: 'center' });
   doc.setFont('helvetica', 'normal');
   doc.text('Firma, Aclaración y Sello', pageWidth - 50, signY + 8, { align: 'center' });
+
+  // Numeración de páginas
+  const totalPages = doc.internal.getNumberOfPages();
+  for (let i = 1; i <= totalPages; i += 1) {
+    doc.setPage(i);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(totalPages > 1 ? `Página ${i} de ${totalPages}` : 'Página 1', pageWidth - marginX, pageHeight - 8, { align: 'right' });
+  }
 
   const cleanNumber = (quote.quote_number || 'PRES-0001').replace(/[\s/\\:]+/g, '_');
   const cleanClient = (quote.client_name || 'Cliente').replace(/[\s/\\:]+/g, '_');
