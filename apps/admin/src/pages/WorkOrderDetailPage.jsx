@@ -1399,32 +1399,50 @@ export default function WorkOrderDetailPage() {
                           <div className="pt-2 border-t border-gray-200/50 dark:border-slate-800 space-y-1.5">
                             <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 flex items-center gap-1">
                               <Camera size={11} />
-                              Fotos de la Jornada / Avance ({visitPhotos.length})
+                              Fotos de este Tramo / Jornada ({visitPhotos.length})
                             </span>
                             <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                              {visitPhotos.map((vp) => (
-                                <div
-                                  key={vp.id}
-                                  onClick={() => setExpandedPhoto(expandedPhoto === vp.id ? null : vp.id)}
-                                  className="relative cursor-pointer rounded-lg overflow-hidden border border-gray-200 dark:border-slate-700 aspect-square group shadow-xs hover:ring-2 hover:ring-blue-500 transition-all bg-gray-900"
-                                >
-                                  <img
-                                    src={vp.url || vp.photo_url}
-                                    alt={vp.caption || 'Foto avance'}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                                  />
-                                  <div className="absolute top-1 left-1">
-                                    <span className="text-[8px] font-bold uppercase bg-blue-600 text-white px-1 py-0.2 rounded shadow-xs">
-                                      Avance
-                                    </span>
-                                  </div>
-                                  {vp.caption && (
-                                    <div className="absolute bottom-0 inset-x-0 bg-black/75 text-[9px] text-white px-1 py-0.5 truncate" title={vp.caption}>
-                                      {vp.caption}
+                              {visitPhotos.map((vp) => {
+                                const badgeLabel =
+                                  vp.type === 'before'
+                                    ? 'Antes'
+                                    : vp.type === 'after'
+                                    ? 'Después'
+                                    : vp.type === 'issue'
+                                    ? 'Incidencia'
+                                    : 'Avance';
+                                const badgeBg =
+                                  vp.type === 'before'
+                                    ? 'bg-amber-500'
+                                    : vp.type === 'after'
+                                    ? 'bg-emerald-600'
+                                    : vp.type === 'issue'
+                                    ? 'bg-rose-600'
+                                    : 'bg-blue-600';
+                                return (
+                                  <div
+                                    key={vp.id}
+                                    onClick={() => setExpandedPhoto(expandedPhoto === vp.id ? null : vp.id)}
+                                    className="relative cursor-pointer rounded-lg overflow-hidden border border-gray-200 dark:border-slate-700 aspect-square group shadow-xs hover:ring-2 hover:ring-blue-500 transition-all bg-gray-900"
+                                  >
+                                    <img
+                                      src={vp.url || vp.photo_url}
+                                      alt={vp.caption || badgeLabel}
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                                    />
+                                    <div className="absolute top-1 left-1">
+                                      <span className={`text-[8px] font-bold uppercase ${badgeBg} text-white px-1 py-0.2 rounded shadow-xs`}>
+                                        {badgeLabel}
+                                      </span>
                                     </div>
-                                  )}
-                                </div>
-                              ))}
+                                    {vp.caption && (
+                                      <div className="absolute bottom-0 inset-x-0 bg-black/75 text-[9px] text-white px-1 py-0.5 truncate" title={vp.caption}>
+                                        {vp.caption}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           </div>
                         );

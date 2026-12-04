@@ -4,6 +4,8 @@ import SignatureCanvas from 'react-signature-canvas';
 import { ArrowLeft, RotateCcw, Check, PenTool } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useWorkOrderStore } from '../stores/workOrderStore';
+import { useAuthStore } from '../stores/authStore';
+import { getVisitPhotoProgress } from '../utils/visitPhotos';
 import { supabase } from '@4s-clima/shared/supabase';
 import { db } from '../services/offlineDb';
 import { getChecklistByEquipmentType } from '@4s-clima/shared/constants/checklists';
@@ -38,7 +40,8 @@ export default function SignaturePage() {
 
       // Si es relevamiento o diagnóstico, la foto del después no es obligatoria
       if (!isSurveyOrDiagnostic) {
-        const hasAfter = currentOrder.photos?.some((p) => p.type === 'after');
+        const currentUserId = useAuthStore.getState().user?.id || null;
+        const { hasAfter } = getVisitPhotoProgress(currentOrder, currentUserId);
         if (!hasAfter) {
           navigate(`/orden/${id}/fotos-despues`, { replace: true });
         }

@@ -1,14 +1,23 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { Camera, ArrowLeft, ChevronRight, X, Plus, RefreshCw, Check, Tag } from 'lucide-react';
+import { Camera, ArrowLeft, ChevronRight, X, Plus, RefreshCw, Check, Tag, History, AlertTriangle, Lock } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { Camera as CapCamera, CameraResultType, CameraSource } from '@capacitor/camera';
 import imageCompression from 'browser-image-compression';
 import { supabase } from '@4s-clima/shared/supabase';
+import { formatDateTime } from '@4s-clima/shared';
 import { useWorkOrderStore } from '../stores/workOrderStore';
 import { useAuthStore } from '../stores/authStore';
 import { db } from '../services/offlineDb';
+import { getActiveVisit, splitOrderPhotosByVisit, doesPhotoBelongToVisit } from '../utils/visitPhotos';
 import toast from 'react-hot-toast';
+
+const HISTORY_PHOTO_TYPE_BADGES = {
+  before: { label: 'Antes', cls: 'bg-amber-500/90 text-white' },
+  progress: { label: 'Avance', cls: 'bg-blue-600/90 text-white' },
+  after: { label: 'Después', cls: 'bg-emerald-600/90 text-white' },
+  issue: { label: 'Incidencia', cls: 'bg-rose-600/90 text-white' },
+};
 
 const QUICK_TAGS = [
   'Unidad Interior',
@@ -31,16 +40,19 @@ export default function PhotosPage({ step: propStep }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { currentOrder, fetchWorkOrder } = useWorkOrderStore();
+  const { user } = useAuthStore();
+  const currentUserId = user?.id || null;
 
   const step = propStep || (location.pathname.includes('fotos-antes') ? 'before' : location.pathname.includes('fotos-despues') ? 'after' : null);
   const isBefore = step === 'before';
 
-  // Colecciones de fotos dinámicas (1 a N fotos por tipo)
+  // Colecciones de fotos dinámicas (1 a N fotos por tipo) SOLO del tramo/visita actual
   const [beforePhotos, setBeforePhotos] = useState([]);
   const [progressPhotos, setProgressPhotos] = useState([]);
   const [afterPhotos, setAfterPhotos] = useState([]);
   const [issuePhotos, setIssuePhotos] = useState([]);
   const [deletedPhotoIds, setDeletedPhotoIds] = useState([]);
+  const [previewHistoryPhoto, setPreviewHistoryPhoto] = useState(null);
 
   // Pestaña activa ('progress' | 'before' | 'after')
   const [activeTab, setActiveTab] = useState(isBefore ? 'before' : step === 'after' ? 'after' : 'progress');
@@ -71,13 +83,15 @@ export default function PhotosPage({ step: propStep }) {
     );
     setIsSurveyOnly(isSurvey);
 
-    if (currentOrder.photos && currentOrder.photos.length > 0) {
+    const { currentVisitPhotos } = splitOrderPhotosByVisit(currentOrder, currentUserId);
+
+    if (currentVisitPhotos.length > 0) {
       const bList = [];
       const pList = [];
       const aList = [];
       const iList = [];
 
-      currentOrder.photos.forEach((p) => {
+      currentVisitPhotos.forEach((p) => {
         const item = {
           id: p.id,
           preview: p.url || p.photo_url,
@@ -102,23 +116,31 @@ export default function PhotosPage({ step: propStep }) {
       if (!hasInitializedTab) {
         if (step === 'after') {
           setActiveTab('after');
+        } else if (step === 'before') {
+          setActiveTab('before');
         } else if (bList.length > 0) {
-          // Si ya existen fotos de before, seleccionar por defecto 'progress' (Avance)
+          // Si el tramo actual ya tiene Antes, abrir por defecto en Avance
           setActiveTab('progress');
         } else {
           setActiveTab('before');
         }
         setHasInitializedTab(true);
       }
-    } else if (!hasInitializedTab) {
-      if (step === 'after') {
-        setActiveTab('after');
-      } else {
-        setActiveTab('before');
+    } else {
+      setBeforePhotos([]);
+      setProgressPhotos([]);
+      setAfterPhotos([]);
+      setIssuePhotos([]);
+      if (!hasInitializedTab) {
+        if (step === 'after') {
+          setActiveTab('after');
+        } else {
+          setActiveTab('before');
+        }
+        setHasInitializedTab(true);
       }
-      setHasInitializedTab(true);
     }
-  }, [currentOrder, hasInitializedTab, step]);
+  }, [currentOrder, hasInitializedTab, step, currentUserId]);
 
   // Agregar una o más fotos capturadas
   const handleAddPhotos = (type, newItems) => {
@@ -178,24 +200,29 @@ export default function PhotosPage({ step: propStep }) {
     else if (type === 'issue') setIssuePhotos(removeAndClean);
   };
 
-  // Validación:
-  // - Si ya existen fotos del antes (de esta u otra jornada), el Antes está cumplido.
-  // - En 'before': Si ya hay fotos previas o cargó al menos 1 de Antes o Avance, puede continuar.
-  // - En 'after': Si es solo relevamiento/diagnóstico, foto del después es opcional.
-  const hasExistingBefore = beforePhotos.some((p) => p.isExisting) || (currentOrder?.photos?.some((p) => p.type === 'before') ?? false);
+  const {
+    previousVisits,
+    previousVisitsPhotos,
+  } = splitOrderPhotosByVisit(currentOrder, currentUserId);
+
+  // Validación estricta por visita / técnico actual:
+  // Las fotos de compañeros o jornadas previas NO satisfacen las fotos obligatorias de la visita actual.
+  const hasExistingBefore = beforePhotos.some((p) => p.isExisting);
   const hasBefore = beforePhotos.length > 0;
   const hasProgress = progressPhotos.length > 0;
   const hasAfter = afterPhotos.length > 0;
   const canContinue = isBefore
-    ? (hasExistingBefore || hasBefore || hasProgress)
-    : (isSurveyOnly || hasAfter || hasProgress || hasExistingBefore);
+    ? hasBefore
+    : step === 'after'
+    ? (isSurveyOnly || hasAfter)
+    : true;
 
   const handleSaveAndContinue = async () => {
     if (!canContinue) {
       toast.error(
         isBefore
-          ? 'Es obligatorio cargar al menos 1 foto del estado inicial o avance.'
-          : 'Es obligatorio cargar al menos 1 foto del resultado final del trabajo.'
+          ? 'Es obligatorio cargar al menos 1 foto del Antes para tu jornada actual.'
+          : 'Es obligatorio cargar al menos 1 foto del Después de tu trabajo actual.'
       );
       return;
     }
@@ -203,12 +230,21 @@ export default function PhotosPage({ step: propStep }) {
     setIsSaving(true);
 
     try {
-      // 1. Manejar fotos eliminadas de la base de datos (si eran existentes)
-      if (navigator.onLine && deletedPhotoIds.length > 0) {
+      // 1. Manejar fotos eliminadas (solo del tramo actual)
+      if (deletedPhotoIds.length > 0) {
         try {
-          await supabase.from('photos').delete().in('id', deletedPhotoIds);
-        } catch (delErr) {
-          console.warn('Error al eliminar fotos desvinculadas:', delErr);
+          await db.photos.bulkDelete(deletedPhotoIds);
+        } catch (dbDelErr) {
+          console.warn('Error al eliminar fotos locales:', dbDelErr);
+        }
+
+        const remoteIdsToDelete = deletedPhotoIds.filter((pid) => !String(pid).startsWith('temp-'));
+        if (navigator.onLine && remoteIdsToDelete.length > 0) {
+          try {
+            await supabase.from('photos').delete().in('id', remoteIdsToDelete);
+          } catch (delErr) {
+            console.warn('Error al eliminar fotos desvinculadas:', delErr);
+          }
         }
       }
 
@@ -220,22 +256,63 @@ export default function PhotosPage({ step: propStep }) {
         ...issuePhotos.filter((p) => !p.isExisting && p.file),
       ];
 
-      let activeVisitId = null;
-      if (currentOrder?.visits && currentOrder.visits.length > 0) {
-        const activeV = currentOrder.visits.find((v) => v.outcome === 'in_progress');
-        activeVisitId = activeV?.id || null;
+      let activeVisitId = getActiveVisit(currentOrder)?.id || null;
+      const activeUserId = useAuthStore.getState().user?.id || currentUserId || null;
+
+      if (navigator.onLine && !activeVisitId && photosToUpload.length > 0) {
+        try {
+          const { data: vData } = await supabase
+            .from('work_order_visits')
+            .select('id')
+            .eq('work_order_id', id)
+            .eq('outcome', 'in_progress')
+            .order('started_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          if (vData?.id) {
+            activeVisitId = vData.id;
+          } else if (activeUserId && currentOrder?.status === 'in_progress') {
+            const nowIso = new Date().toISOString();
+            const { data: createdVisit } = await supabase
+              .from('work_order_visits')
+              .insert({
+                work_order_id: id,
+                technician_id: activeUserId,
+                started_at: nowIso,
+                outcome: 'in_progress',
+              })
+              .select('id, work_order_id, technician_id, started_at, ended_at, outcome, reason_code, summary_notes')
+              .single();
+
+            if (createdVisit?.id) {
+              activeVisitId = createdVisit.id;
+              const curOrder = useWorkOrderStore.getState().currentOrder;
+              if (curOrder?.id === id) {
+                useWorkOrderStore.setState({
+                  currentOrder: {
+                    ...curOrder,
+                    visits: [...(curOrder.visits || []), createdVisit],
+                  },
+                });
+              }
+            }
+          }
+        } catch (vErr) {
+          console.warn('No se pudo resolver visit_id activo en PhotosPage:', vErr);
+        }
       }
-      const user = useAuthStore.getState().user;
-      const currentUserId = user?.id || null;
 
       const recordsToInsert = [];
+      const offlineSavedRecords = [];
 
       for (let i = 0; i < photosToUpload.length; i++) {
         const item = photosToUpload[i];
-        const randomId = typeof crypto !== 'undefined' && crypto.randomUUID 
-          ? crypto.randomUUID() 
+        const randomId = typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
           : (Math.random().toString(36).substring(2) + Date.now().toString(36));
         const fileName = `photos/${id}/${item.type}-${Date.now()}-${randomId}-${i}.jpg`;
+        const nowIso = new Date().toISOString();
 
         if (navigator.onLine) {
           const { error: uploadError } = await supabase.storage
@@ -258,8 +335,9 @@ export default function PhotosPage({ step: propStep }) {
             photo_url: publicUrl,
             caption: item.caption?.trim() || null,
             notes: item.caption?.trim() || null,
-            created_by: currentUserId,
+            created_by: activeUserId,
             visit_id: activeVisitId,
+            created_at: nowIso,
           });
         } else {
           // Guardado local en IndexedDB para modo offline
@@ -270,17 +348,22 @@ export default function PhotosPage({ step: propStep }) {
           });
 
           const tempId = `temp-photo-${Date.now()}-${i}-${Math.random().toString(36).substring(7)}`;
-
-          await db.photos.add({
+          const offlinePhotoRecord = {
             id: tempId,
             work_order_id: id,
+            visit_id: activeVisitId,
+            created_by: activeUserId,
             type: item.type,
             url: base64,
             photo_url: base64,
             caption: item.caption?.trim() || null,
             notes: item.caption?.trim() || null,
+            created_at: nowIso,
             synced: false,
-          });
+          };
+
+          await db.photos.add(offlinePhotoRecord);
+          offlineSavedRecords.push(offlinePhotoRecord);
 
           await db.pendingSync.add({
             table: 'photos',
@@ -289,33 +372,50 @@ export default function PhotosPage({ step: propStep }) {
             data: {
               work_order_id: id,
               visit_id: activeVisitId,
-              created_by: currentUserId,
+              created_by: activeUserId,
               type: item.type,
               photo_blob: base64.split(',')[1],
               content_type: item.file.type || 'image/jpeg',
               caption: item.caption?.trim() || null,
               notes: item.caption?.trim() || null,
             },
-            created_at: new Date().toISOString(),
+            created_at: nowIso,
           });
         }
       }
 
       // 3. Insertar registros en Supabase con tolerancia a columnas faltantes
+      let insertedRemoteRecords = [];
       if (recordsToInsert.length > 0) {
-        const { error: insertError } = await supabase.from('photos').insert(recordsToInsert);
+        const insertPayload = recordsToInsert.map(({ created_at: _omitCreatedAt, ...rest }) => rest);
+        const { data: insertedRows, error: insertError } = await supabase
+          .from('photos')
+          .insert(insertPayload)
+          .select();
 
-        if (insertError) {
+        if (!insertError) {
+          insertedRemoteRecords = insertedRows && insertedRows.length > 0 ? insertedRows : recordsToInsert;
+        } else {
           console.warn('Reintentando inserción con campos base:', insertError.message);
-          const fallbackList = recordsToInsert.map((r) => ({
+          const fallbackList = insertPayload.map((r) => ({
             work_order_id: r.work_order_id,
             type: r.type,
             url: r.url,
             photo_url: r.url,
             caption: r.caption,
           }));
-          const { error: retryError } = await supabase.from('photos').insert(fallbackList);
+          const { data: retryRows, error: retryError } = await supabase
+            .from('photos')
+            .insert(fallbackList)
+            .select();
           if (retryError) throw retryError;
+          insertedRemoteRecords = retryRows && retryRows.length > 0
+            ? retryRows.map((row, idx) => ({
+                ...row,
+                visit_id: row.visit_id || recordsToInsert[idx]?.visit_id || null,
+                created_by: row.created_by || recordsToInsert[idx]?.created_by || null,
+              }))
+            : recordsToInsert;
         }
       }
 
@@ -362,7 +462,8 @@ export default function PhotosPage({ step: propStep }) {
         }
       }
 
-      // 6. Actualizar Zustand Store local para reflejar fotos de inmediato
+      // 6. Actualizar Zustand Store local preservando historial previo y reflejando fotos nuevas
+      const savedRecords = [...insertedRemoteRecords, ...offlineSavedRecords];
       const cur = useWorkOrderStore.getState().currentOrder;
       if (cur?.id === id) {
         const remainingExisting = (cur.photos || []).filter(
@@ -372,12 +473,12 @@ export default function PhotosPage({ step: propStep }) {
           currentOrder: {
             ...cur,
             is_survey_only: isSurveyOnly,
-            photos: [...remainingExisting, ...recordsToInsert],
+            photos: [...remainingExisting, ...savedRecords],
           },
         });
       }
 
-      const totalNew = recordsToInsert.length;
+      const totalNew = savedRecords.length;
       if (totalNew > 0) {
         toast.success(`${totalNew} ${totalNew === 1 ? 'foto guardada' : 'fotos guardadas'}`);
       } else {
@@ -511,18 +612,28 @@ export default function PhotosPage({ step: propStep }) {
           </button>
         </div>
 
-        {/* Indicador visual sutil si "Antes" ya está registrado */}
-        {hasExistingBefore && activeTab !== 'after' && (
+        {/* Indicador visual por tramo actual vs historial previo */}
+        {hasExistingBefore && activeTab !== 'after' ? (
           <div className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200">
             <Check size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
             <div className="flex-1 min-w-0">
-              <span className="font-bold">Antes ya registrado:</span>{' '}
+              <span className="font-bold">Antes de tu jornada OK:</span>{' '}
               <span className="text-emerald-800 dark:text-emerald-300">
-                Hay {beforePhotos.length} {beforePhotos.length === 1 ? 'foto del estado inicial' : 'fotos del estado inicial'} de visitas anteriores. Podés registrar el avance del día directamente.
+                Ya registraste {beforePhotos.length} {beforePhotos.length === 1 ? 'foto del estado inicial' : 'fotos del estado inicial'} para este tramo.
               </span>
             </div>
           </div>
-        )}
+        ) : !hasBefore && previousVisitsPhotos.length > 0 && activeTab !== 'after' ? (
+          <div className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200">
+            <AlertTriangle size={14} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="flex-1 min-w-0">
+              <span className="font-bold">Tu jornada actual requiere foto del Antes:</span>{' '}
+              <span className="text-amber-800 dark:text-amber-300">
+                Las {previousVisitsPhotos.length} fotos de jornadas previas quedan abajo solo como referencia y no reemplazan tu evidencia inicial.
+              </span>
+            </div>
+          </div>
+        ) : null}
 
         {/* CONTENIDO DE PESTAÑAS */}
         {activeTab === 'progress' && (
@@ -542,13 +653,13 @@ export default function PhotosPage({ step: propStep }) {
 
         {activeTab === 'before' && (
           <PhotoSection
-            title="Fotos del Estado Inicial / Relevamiento"
-            badgeText={hasExistingBefore ? 'Antes ya registrado' : 'Mínimo 1 foto requerida'}
-            badgeType={hasExistingBefore ? 'optional' : 'required'}
+            title="Fotos del Antes — Tu Jornada Actual"
+            badgeText={hasBefore ? `${beforePhotos.length} ${beforePhotos.length === 1 ? 'foto cargada' : 'fotos cargadas'}` : 'Mínimo 1 foto requerida'}
+            badgeType={hasBefore ? 'optional' : 'required'}
             description={
-              hasExistingBefore
-                ? 'El estado inicial ya fue registrado en jornadas previas. Podés consultar las fotos existentes o agregar tomas adicionales.'
-                : 'Fotografiá el lugar, ubicación general, equipos a intervenir, placas, estado de filtros y conexiones.'
+              hasBefore
+                ? 'Podés sumar más tomas del estado inicial de tu tramo actual o editar sus etiquetas.'
+                : 'Fotografiá el lugar y estado en el que recibís el equipo/sector al iniciar tu jornada actual.'
             }
             type="before"
             photos={beforePhotos}
@@ -614,7 +725,156 @@ export default function PhotosPage({ step: propStep }) {
             />
           </>
         )}
+
+        {/* Historial fotográfico de tramos / técnicos anteriores (SOLO LECTURA) */}
+        {previousVisitsPhotos.length > 0 && (
+          <div className="card p-4 space-y-3 border border-gray-200 dark:border-slate-800 bg-gray-50/70 dark:bg-slate-900/60">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center">
+                  <History size={15} />
+                </div>
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wide flex items-center gap-1.5">
+                    <span>Historial de Tramos Anteriores</span>
+                    <Lock size={11} className="text-gray-400" />
+                  </h3>
+                  <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                    Solo lectura ({previousVisitsPhotos.length} {previousVisitsPhotos.length === 1 ? 'foto' : 'fotos'} de jornadas previas)
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {previousVisits.length > 0 ? (
+              <div className="space-y-3">
+                {previousVisits.map((v) => {
+                  const vPhotos = previousVisitsPhotos.filter((p) => doesPhotoBelongToVisit(p, v, currentOrder));
+                  if (vPhotos.length === 0) return null;
+                  return (
+                    <div key={v.id} className="space-y-1.5 pt-2 border-t border-gray-200/80 dark:border-slate-800 first:border-t-0 first:pt-0">
+                      <div className="flex items-center justify-between text-[11px] text-gray-600 dark:text-gray-400">
+                        <span className="font-bold text-slate-800 dark:text-gray-200">
+                          {v.technician?.name || 'Técnico anterior'}
+                        </span>
+                        <span>{formatDateTime(v.started_at)}</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        {vPhotos.map((p) => {
+                          const badge = HISTORY_PHOTO_TYPE_BADGES[p.type] || { label: p.type || 'Foto', cls: 'bg-slate-700/90 text-white' };
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => setPreviewHistoryPhoto(p)}
+                              className="relative aspect-square rounded-xl overflow-hidden border border-gray-200 dark:border-slate-700 bg-black/10 focus:outline-hidden"
+                            >
+                              <img
+                                src={p.url || p.photo_url}
+                                alt={badge.label}
+                                className="w-full h-full object-cover"
+                              />
+                              <span className={`absolute bottom-1 left-1 text-[9px] font-bold px-1.5 py-0.5 rounded ${badge.cls}`}>
+                                {badge.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+                {(() => {
+                  const unmappedPrevPhotos = previousVisitsPhotos.filter(
+                    (p) => !previousVisits.some((v) => doesPhotoBelongToVisit(p, v, currentOrder))
+                  );
+                  if (unmappedPrevPhotos.length === 0) return null;
+                  return (
+                    <div className="space-y-1.5 pt-2 border-t border-gray-200/80 dark:border-slate-800">
+                      <p className="text-[11px] font-bold text-gray-600 dark:text-gray-400">
+                        Registros previos de la orden
+                      </p>
+                      <div className="grid grid-cols-3 gap-2">
+                        {unmappedPrevPhotos.map((p) => {
+                          const badge = HISTORY_PHOTO_TYPE_BADGES[p.type] || { label: p.type || 'Foto', cls: 'bg-slate-700/90 text-white' };
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => setPreviewHistoryPhoto(p)}
+                              className="relative aspect-square rounded-xl overflow-hidden border border-gray-200 dark:border-slate-700 bg-black/10 focus:outline-hidden"
+                            >
+                              <img
+                                src={p.url || p.photo_url}
+                                alt={badge.label}
+                                className="w-full h-full object-cover"
+                              />
+                              <span className={`absolute bottom-1 left-1 text-[9px] font-bold px-1.5 py-0.5 rounded ${badge.cls}`}>
+                                {badge.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                {previousVisitsPhotos.map((p) => {
+                  const badge = HISTORY_PHOTO_TYPE_BADGES[p.type] || { label: p.type || 'Foto', cls: 'bg-slate-700/90 text-white' };
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setPreviewHistoryPhoto(p)}
+                      className="relative aspect-square rounded-xl overflow-hidden border border-gray-200 dark:border-slate-700 bg-black/10 focus:outline-hidden"
+                    >
+                      <img
+                        src={p.url || p.photo_url}
+                        alt={badge.label}
+                        className="w-full h-full object-cover"
+                      />
+                      <span className={`absolute bottom-1 left-1 text-[9px] font-bold px-1.5 py-0.5 rounded ${badge.cls}`}>
+                        {badge.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Lightbox solo lectura para fotos históricas */}
+      {previewHistoryPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-xs flex flex-col items-center justify-center p-4"
+          onClick={() => setPreviewHistoryPhoto(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setPreviewHistoryPhoto(null)}
+            className="self-end mb-2 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center hover:bg-white/25"
+            aria-label="Cerrar vista previa"
+          >
+            <X size={20} />
+          </button>
+          <img
+            src={previewHistoryPhoto.url || previewHistoryPhoto.photo_url}
+            alt="Foto histórica"
+            className="max-h-[75vh] max-w-full rounded-2xl object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
+          {(previewHistoryPhoto.caption || previewHistoryPhoto.notes) && (
+            <p className="mt-3 text-xs text-white/90 text-center max-w-md bg-white/10 px-3 py-2 rounded-xl">
+              {previewHistoryPhoto.caption || previewHistoryPhoto.notes}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Botón Inferior Fijo de Acción */}
       <div className="fixed bottom-0 left-0 right-0 px-4 pb-6 pt-3 bg-gradient-to-t from-gray-50 via-gray-50 dark:from-slate-950 dark:via-slate-950 to-transparent z-20 pointer-events-none">

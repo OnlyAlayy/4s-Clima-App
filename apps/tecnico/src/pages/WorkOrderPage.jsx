@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import { supabase } from '@4s-clima/shared/supabase';
 import { useWorkOrderStore } from '../stores/workOrderStore';
+import { useAuthStore } from '../stores/authStore';
+import { getActiveVisit, doesPhotoBelongToVisit, getVisitPhotoProgress } from '../utils/visitPhotos';
 import { formatDate, formatTime, formatDateTime, getStatusLabel, getStatusColor, resolveOrderLocation } from '@4s-clima/shared';
 import {
   WORK_ORDER_STATUS,
@@ -37,6 +39,8 @@ import nativeLocationTracker from '../services/nativeLocationTracker';
 export default function WorkOrderPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuthStore();
+  const currentUserId = user?.id || null;
   const {
     currentOrder,
     isLoading,
@@ -50,6 +54,7 @@ export default function WorkOrderPage() {
   const [techLocation, setTechLocation] = useState(null);
   const [equipmentHistory, setEquipmentHistory] = useState([]);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [previewPhoto, setPreviewPhoto] = useState(null);
 
   // Estados para modal de Avance Parcial
   const [isPartialModalOpen, setIsPartialModalOpen] = useState(false);
@@ -148,11 +153,13 @@ export default function WorkOrderPage() {
   const uploadProgressPhotos = async (photosList, defaultNote, activeVisitId) => {
     if (!photosList || photosList.length === 0) return;
 
-    let currentUserId = null;
-    try {
-      const { data: sessionData } = await supabase.auth.getSession();
-      currentUserId = sessionData?.session?.user?.id || null;
-    } catch (e) { }
+    let uploadUserId = useAuthStore.getState().user?.id || null;
+    if (!uploadUserId) {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        uploadUserId = sessionData?.session?.user?.id || null;
+      } catch (e) { }
+    }
 
     for (let i = 0; i < photosList.length; i++) {
       const item = photosList[i];
@@ -187,7 +194,7 @@ export default function WorkOrderPage() {
           photo_url: publicUrl,
           caption: noteText,
           notes: noteText,
-          created_by: currentUserId,
+          created_by: uploadUserId,
         };
 
         const { error: insertError } = await supabase.from('photos').insert(payload);
@@ -209,16 +216,20 @@ export default function WorkOrderPage() {
           reader.readAsDataURL(item.file);
         });
 
+        const nowIso = new Date().toISOString();
         const tempId = `temp-progress-${Date.now()}-${i}-${Math.random().toString(36).substring(7)}`;
 
         await db.photos.add({
           id: tempId,
           work_order_id: id,
+          visit_id: activeVisitId || null,
           type: 'progress',
           url: base64,
           photo_url: base64,
           caption: noteText,
           notes: noteText,
+          created_by: uploadUserId,
+          created_at: nowIso,
           synced: false,
         });
 
@@ -234,9 +245,9 @@ export default function WorkOrderPage() {
             content_type: item.file.type || 'image/jpeg',
             caption: noteText,
             notes: noteText,
-            created_by: currentUserId,
+            created_by: uploadUserId,
           },
-          created_at: new Date().toISOString(),
+          created_at: nowIso,
         });
       }
     }
@@ -253,9 +264,15 @@ export default function WorkOrderPage() {
       return;
     }
 
-    const isObra = wo.type === 'obra' || wo.type === 'OBRA';
-    if (isObra && partialPhotos.length === 0) {
-      setObraConfirmModal('partial');
+    const visitProgress = getVisitPhotoProgress(currentOrder, currentUserId);
+    if (!visitProgress.hasBefore) {
+      toast.error('Primero debés tomar la foto del Antes de tu jornada/visita actual.');
+      return;
+    }
+
+    const hasEodPhotos = partialPhotos.length > 0 || visitProgress.hasClosingPhoto;
+    if (!hasEodPhotos) {
+      toast.error('Debés sacar al menos 1 foto del avance o cierre de tu jornada antes de finalizar el día.');
       return;
     }
 
@@ -265,20 +282,22 @@ export default function WorkOrderPage() {
   const executeRegisterPartialAdvance = async () => {
     setIsSubmittingPartial(true);
     try {
-      // 1. Obtener ID de la visita activa
-      let activeVisitId = null;
-      try {
-        const { data: vData } = await supabase
-          .from('work_order_visits')
-          .select('id')
-          .eq('work_order_id', id)
-          .eq('outcome', 'in_progress')
-          .order('started_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        activeVisitId = vData?.id || null;
-      } catch (errV) {
-        console.warn('No se pudo recuperar visit_id activo:', errV);
+      // 1. Obtener ID de la visita activa (remoto o local offline)
+      let activeVisitId = getActiveVisit(currentOrder)?.id || null;
+      if (navigator.onLine) {
+        try {
+          const { data: vData } = await supabase
+            .from('work_order_visits')
+            .select('id')
+            .eq('work_order_id', id)
+            .eq('outcome', 'in_progress')
+            .order('started_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (vData?.id) activeVisitId = vData.id;
+        } catch (errV) {
+          console.warn('No se pudo recuperar visit_id activo:', errV);
+        }
       }
 
       // 2. Subir fotos de avance adjuntadas
@@ -319,20 +338,22 @@ export default function WorkOrderPage() {
   const executePauseWorkOrder = async () => {
     setIsSubmittingHold(true);
     try {
-      // 1. Obtener ID de la visita activa
-      let activeVisitId = null;
-      try {
-        const { data: vData } = await supabase
-          .from('work_order_visits')
-          .select('id')
-          .eq('work_order_id', id)
-          .eq('outcome', 'in_progress')
-          .order('started_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        activeVisitId = vData?.id || null;
-      } catch (errV) {
-        console.warn('No se pudo recuperar visit_id activo:', errV);
+      // 1. Obtener ID de la visita activa (remoto o local offline)
+      let activeVisitId = getActiveVisit(currentOrder)?.id || null;
+      if (navigator.onLine) {
+        try {
+          const { data: vData } = await supabase
+            .from('work_order_visits')
+            .select('id')
+            .eq('work_order_id', id)
+            .eq('outcome', 'in_progress')
+            .order('started_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (vData?.id) activeVisitId = vData.id;
+        } catch (errV) {
+          console.warn('No se pudo recuperar visit_id activo:', errV);
+        }
       }
 
       // 2. Subir fotos de pausa adjuntadas
@@ -450,15 +471,15 @@ export default function WorkOrderPage() {
     wo.type === 'evaluacion'
   );
 
-  const hasBeforePhoto = wo.photos?.some((p) => p.type === 'before');
-  const hasPreviousVisits = (wo.visits || []).some((v) => v.ended_at || v.outcome !== 'in_progress');
-  const hasProgressPhotos = wo.photos?.some((p) => p.type === 'progress');
-  const hasAfterPhoto = wo.photos?.some((p) => p.type === 'after');
+  const photoProgress = getVisitPhotoProgress(wo, currentUserId);
+  const hasBeforePhoto = photoProgress.hasBefore;
+  const hasProgressPhotos = photoProgress.hasProgress;
+  const hasAfterPhoto = photoProgress.hasAfter;
+  const hasClosingPhoto = photoProgress.hasClosingPhoto;
   const isChecklistSubmitted = wo.checklist_status === 'submitted';
 
-  // Si ya tiene fotos del antes, o si tiene visitas previas/avances registrados,
-  // se considera cumplido el paso inicial del antes y no bloquea al técnico.
-  const isBeforeSatisfied = hasBeforePhoto || hasPreviousVisits || hasProgressPhotos;
+  // Cada técnico y cada visita/jornada debe registrar sus propias fotos del Antes (no heredan las de otros tramos).
+  const isBeforeSatisfied = photoProgress.hasBefore;
 
   const handleBack = () => {
     if (window.history.state && window.history.state.idx > 0) {
@@ -876,6 +897,13 @@ export default function WorkOrderPage() {
               <div className="space-y-2.5 pt-1">
                 {wo.visits.map((v) => {
                   const isCurrentActive = v.outcome === 'in_progress';
+                  const visitPhotos = (wo.photos || []).filter((p) => doesPhotoBelongToVisit(p, v, wo));
+                  const visitPhotoBadges = {
+                    before: { label: 'Antes', cls: 'bg-amber-500/90 text-white' },
+                    progress: { label: 'Avance', cls: 'bg-blue-600/90 text-white' },
+                    after: { label: 'Después', cls: 'bg-emerald-600/90 text-white' },
+                    issue: { label: 'Incidencia', cls: 'bg-rose-600/90 text-white' },
+                  };
                   return (
                     <div
                       key={v.id}
@@ -927,6 +955,37 @@ export default function WorkOrderPage() {
                         <p className="text-[11px] text-gray-700 dark:text-gray-300 bg-white/60 dark:bg-slate-900/40 p-2 rounded-lg border border-gray-100 dark:border-slate-800 italic">
                           "{v.summary_notes}"
                         </p>
+                      )}
+
+                      {visitPhotos.length > 0 && (
+                        <div className="pt-1.5 space-y-1">
+                          <p className="text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wide flex items-center gap-1">
+                            <Camera size={10} />
+                            Fotos del tramo ({visitPhotos.length})
+                          </p>
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {visitPhotos.map((p) => {
+                              const badge = visitPhotoBadges[p.type] || { label: p.type || 'Foto', cls: 'bg-slate-700/90 text-white' };
+                              return (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={() => setPreviewPhoto(p)}
+                                  className="relative aspect-square rounded-lg overflow-hidden border border-gray-200 dark:border-slate-700 bg-black/10 focus:outline-hidden"
+                                >
+                                  <img
+                                    src={p.url || p.photo_url}
+                                    alt={badge.label}
+                                    className="w-full h-full object-cover"
+                                  />
+                                  <span className={`absolute bottom-0.5 left-0.5 text-[8px] font-bold px-1 py-0.5 rounded ${badge.cls}`}>
+                                    {badge.label}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       )}
                     </div>
                   );
@@ -986,7 +1045,7 @@ export default function WorkOrderPage() {
           {isInProgress && (
             <div className="space-y-2.5">
               {!isBeforeSatisfied ? (
-                /* 1. Obligatorio tomar fotos de inicio o relevamiento (solo primera visita sin fotos) */
+                /* 1. Obligatorio tomar fotos de inicio o relevamiento de TU jornada actual */
                 <button
                   onClick={() => navigate(`/orden/${id}/fotos-antes`)}
                   className="btn-primary w-full shadow-lg shadow-brand-500/25 flex items-center justify-center gap-2 py-3.5 text-sm font-bold"
@@ -995,7 +1054,7 @@ export default function WorkOrderPage() {
                   <span>
                     {isSurveyOrDiagnostic
                       ? '1. Tomar Fotos de Relevamiento (Obligatorio)'
-                      : '1. Tomar Fotos del Antes (Obligatorio)'}
+                      : '1. Tomar Fotos del Antes de tu Jornada (Obligatorio)'}
                   </span>
                   <ChevronRight size={18} />
                 </button>
@@ -1048,26 +1107,28 @@ export default function WorkOrderPage() {
                 </div>
               )}
 
-              {/* Botón de acceso directo a Galería / Avances si el Antes ya está satisfecho */}
-              {isBeforeSatisfied && (
-                <button
-                  onClick={() => navigate(`/orden/${id}/fotos`)}
-                  className="btn-secondary w-full py-2.5 text-xs flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-2 text-gray-600 dark:text-gray-300">
-                    <Camera size={16} className="text-brand-500" />
-                    <span>
-                      Fotos y Avances de la Orden
-                      {hasBeforePhoto && (
-                        <span className="ml-1.5 text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
-                          Antes ya registrado
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                  <ChevronRight size={16} className="text-gray-400" />
-                </button>
-              )}
+              {/* Acceso directo a Galería / Avances e historial fotográfico de la orden */}
+              <button
+                onClick={() => navigate(`/orden/${id}/fotos`)}
+                className="btn-secondary w-full py-2.5 text-xs flex items-center justify-between"
+              >
+                <div className="flex items-center gap-2 text-gray-600 dark:text-gray-300">
+                  <Camera size={16} className="text-brand-500" />
+                  <span>
+                    Fotos y Avances ({(wo.photos || []).length})
+                    {hasBeforePhoto ? (
+                      <span className="ml-1.5 text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
+                        Antes de hoy OK
+                      </span>
+                    ) : (wo.photos || []).length > 0 ? (
+                      <span className="ml-1.5 text-[10px] text-amber-600 dark:text-amber-400 font-semibold bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800">
+                        Historial previo
+                      </span>
+                    ) : null}
+                  </span>
+                </div>
+                <ChevronRight size={16} className="text-gray-400" />
+              </button>
 
               {/* Botón secundario para materiales y repuestos */}
               <button
@@ -1216,6 +1277,15 @@ export default function WorkOrderPage() {
             </p>
 
             <form onSubmit={handleRegisterPartialAdvance} className="space-y-4">
+              {!hasBeforePhoto && (
+                <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-start gap-2.5 text-xs text-amber-950 dark:text-amber-200">
+                  <AlertTriangle size={16} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <p>
+                    Todavía no sacaste la <strong>foto del Antes</strong> de tu jornada actual. Tomala antes de cerrar el día.
+                  </p>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1.5 uppercase tracking-wide">
                   Resumen del Avance Realizado Hoy *
@@ -1235,7 +1305,7 @@ export default function WorkOrderPage() {
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-gray-800 dark:text-gray-200 uppercase tracking-wide flex items-center gap-1.5">
                     <Camera size={14} className="text-blue-500" />
-                    Fotos del Avance de Hoy ({partialPhotos.length})
+                    Fotos de Avance / Cierre de Hoy * ({partialPhotos.length})
                   </label>
                   <button
                     type="button"
@@ -1289,9 +1359,13 @@ export default function WorkOrderPage() {
                       </div>
                     ))}
                   </div>
+                ) : hasClosingPhoto ? (
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                    Ya registraste foto(s) de avance/después en tu jornada actual. Podés sumar más aquí si querés.
+                  </p>
                 ) : (
-                  <p className="text-[11px] text-gray-500 dark:text-gray-400 italic">
-                    Sin fotos adjuntas aún. Podés tomar fotos con la cámara o adjuntar desde la galería.
+                  <p className="text-[11px] text-amber-700 dark:text-amber-400 font-semibold">
+                    Obligatorio: sacá al menos 1 foto del estado final/avance de tu jornada antes de cerrar el día.
                   </p>
                 )}
               </div>
@@ -1307,7 +1381,7 @@ export default function WorkOrderPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmittingPartial || !partialNotes.trim()}
+                  disabled={isSubmittingPartial || !partialNotes.trim() || !hasBeforePhoto || (partialPhotos.length === 0 && !hasClosingPhoto)}
                   className="flex-1 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors disabled:opacity-50 shadow-md shadow-blue-500/20"
                 >
                   {isSubmittingPartial ? 'Guardando...' : 'Guardar Avance / Seguir Mañana'}
@@ -1502,6 +1576,34 @@ export default function WorkOrderPage() {
         }}
         onCancel={() => setObraConfirmModal(null)}
       />
+
+      {/* Lightbox para previsualizar fotos de la bitácora */}
+      {previewPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-xs flex flex-col items-center justify-center p-4"
+          onClick={() => setPreviewPhoto(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setPreviewPhoto(null)}
+            className="self-end mb-2 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center hover:bg-white/25"
+            aria-label="Cerrar vista previa"
+          >
+            <X size={20} />
+          </button>
+          <img
+            src={previewPhoto.url || previewPhoto.photo_url}
+            alt="Evidencia del tramo"
+            className="max-h-[75vh] max-w-full rounded-2xl object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
+          {(previewPhoto.caption || previewPhoto.notes) && (
+            <p className="mt-3 text-xs text-white/90 text-center max-w-md bg-white/10 px-3 py-2 rounded-xl">
+              {previewPhoto.caption || previewPhoto.notes}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }

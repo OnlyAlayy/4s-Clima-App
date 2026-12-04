@@ -4,6 +4,18 @@ import { WORK_ORDER_STATUS } from '@4s-clima/shared/constants';
 import { db } from '../services/offlineDb';
 import nativeLocationTracker from '../services/nativeLocationTracker';
 import { useShiftStore } from './shiftStore';
+import { getActiveVisit } from '../utils/visitPhotos';
+
+const createLocalUuid = () => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+};
 
 /**
  * Store de órdenes de trabajo.
@@ -303,7 +315,16 @@ export const useWorkOrderStore = create((set, get) => ({
     }
 
     const now = new Date().toISOString();
+    let createdOrActiveVisit = null;
     try {
+      let currentUserId = null;
+      let currentUserName = 'Técnico';
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        currentUserId = sessionData?.session?.user?.id || null;
+        currentUserName = sessionData?.session?.user?.user_metadata?.name || 'Técnico';
+      } catch (e) { }
+
       if (navigator.onLine) {
         const updatePayload = {
           status: WORK_ORDER_STATUS.IN_PROGRESS,
@@ -333,29 +354,94 @@ export const useWorkOrderStore = create((set, get) => ({
 
         // Registrar apertura de tramo / visita en work_order_visits si no hay una activa
         try {
-          const { data: sessionData } = await supabase.auth.getSession();
-          const currentUserId = sessionData?.session?.user?.id;
           if (currentUserId) {
             const { data: openVisits } = await supabase
               .from('work_order_visits')
-              .select('id')
+              .select('id, work_order_id, technician_id, started_at, ended_at, outcome, reason_code, summary_notes, technician:users!technician_id(id, name)')
               .eq('work_order_id', orderId)
               .eq('outcome', 'in_progress')
               .limit(1);
 
-            if (!openVisits || openVisits.length === 0) {
-              await supabase.from('work_order_visits').insert({
-                work_order_id: orderId,
-                technician_id: currentUserId,
-                started_at: now,
-                outcome: 'in_progress',
-              });
+            if (openVisits && openVisits.length > 0) {
+              createdOrActiveVisit = openVisits[0];
+            } else {
+              const newVisitId = createLocalUuid();
+              const { data: insertedVisit, error: visitErr } = await supabase
+                .from('work_order_visits')
+                .insert({
+                  id: newVisitId,
+                  work_order_id: orderId,
+                  technician_id: currentUserId,
+                  started_at: now,
+                  outcome: 'in_progress',
+                })
+                .select('id, work_order_id, technician_id, started_at, ended_at, outcome, reason_code, summary_notes, technician:users!technician_id(id, name)')
+                .single();
+              if (!visitErr && insertedVisit) {
+                createdOrActiveVisit = insertedVisit;
+              }
             }
           }
         } catch (vErr) {
           console.warn('Nota: no se pudo registrar tramo en work_order_visits:', vErr);
         }
+      } else {
+        // Modo offline: actualizar OT + generar tramo local en Dexie y cola de sincronización
+        await db.pendingSync.add({
+          table: 'work_orders',
+          action: 'update',
+          recordId: orderId,
+          data: {
+            status: WORK_ORDER_STATUS.IN_PROGRESS,
+            started_at: now,
+            arrived_at: now,
+            hold_reason: null,
+            hold_notes: null,
+            paused_at: null,
+            paused_by: null,
+          },
+          created_at: now,
+        });
+
+        const existingLocalOrder = await db.workOrders.get(orderId);
+        const existingLocalActive = getActiveVisit(existingLocalOrder || get().currentOrder);
+        if (existingLocalActive) {
+          createdOrActiveVisit = existingLocalActive;
+        } else if (currentUserId) {
+          const offlineVisitId = createLocalUuid();
+          createdOrActiveVisit = {
+            id: offlineVisitId,
+            work_order_id: orderId,
+            technician_id: currentUserId,
+            started_at: now,
+            ended_at: null,
+            outcome: 'in_progress',
+            technician: { id: currentUserId, name: currentUserName },
+          };
+          await db.pendingSync.add({
+            table: 'work_order_visits',
+            action: 'insert',
+            recordId: offlineVisitId,
+            data: {
+              id: offlineVisitId,
+              work_order_id: orderId,
+              technician_id: currentUserId,
+              started_at: now,
+              outcome: 'in_progress',
+            },
+            created_at: now,
+          });
+        }
       }
+
+      const cachedOrder = await db.workOrders.get(orderId);
+      const currentOrder = get().currentOrder;
+      const baseVisits = currentOrder?.id === orderId
+        ? (currentOrder.visits || [])
+        : (cachedOrder?.visits || []);
+      const nextVisits = createdOrActiveVisit
+        ? [createdOrActiveVisit, ...baseVisits.filter((v) => v.id !== createdOrActiveVisit.id)]
+        : baseVisits;
 
       // Actualizar local en IndexedDB siempre
       await db.workOrders.update(orderId, {
@@ -366,11 +452,11 @@ export const useWorkOrderStore = create((set, get) => ({
         hold_notes: null,
         paused_at: null,
         paused_by: null,
+        visits: nextVisits,
         synced: navigator.onLine,
       });
 
       // Actualizar estado en store
-      const currentOrder = get().currentOrder;
       if (currentOrder?.id === orderId) {
         set({
           currentOrder: {
@@ -382,6 +468,7 @@ export const useWorkOrderStore = create((set, get) => ({
             hold_notes: null,
             paused_at: null,
             paused_by: null,
+            visits: nextVisits,
           },
         });
       }
@@ -414,6 +501,14 @@ export const useWorkOrderStore = create((set, get) => ({
   registerPartialAdvance: async (orderId, summaryNotes = '') => {
     const now = new Date().toISOString();
     try {
+      const cachedOrder = await db.workOrders.get(orderId);
+      const currentOrder = get().currentOrder;
+      const currentVisits = currentOrder?.id === orderId
+        ? (currentOrder.visits || [])
+        : (cachedOrder?.visits || []);
+      const activeLocalVisit = getActiveVisit({ visits: currentVisits });
+      const closedSummary = summaryNotes || 'Avance parcial registrado al cierre de jornada';
+
       if (navigator.onLine) {
         // 1. Cerrar tramo/visita activa
         try {
@@ -425,7 +520,7 @@ export const useWorkOrderStore = create((set, get) => ({
               .update({
                 ended_at: now,
                 outcome: 'partial_advance',
-                summary_notes: summaryNotes || 'Avance parcial registrado al cierre de jornada',
+                summary_notes: closedSummary,
               })
               .eq('work_order_id', orderId)
               .eq('outcome', 'in_progress');
@@ -447,7 +542,39 @@ export const useWorkOrderStore = create((set, get) => ({
           .eq('id', orderId);
 
         if (error) throw error;
+      } else {
+        if (activeLocalVisit?.id) {
+          await db.pendingSync.add({
+            table: 'work_order_visits',
+            action: 'update',
+            recordId: activeLocalVisit.id,
+            data: {
+              ended_at: now,
+              outcome: 'partial_advance',
+              summary_notes: closedSummary,
+            },
+            created_at: now,
+          });
+        }
+        await db.pendingSync.add({
+          table: 'work_orders',
+          action: 'update',
+          recordId: orderId,
+          data: {
+            status: WORK_ORDER_STATUS.PENDING,
+            travel_started_at: null,
+            arrived_at: null,
+            updated_at: now,
+          },
+          created_at: now,
+        });
       }
+
+      const nextVisits = currentVisits.map((v) =>
+        v.outcome === 'in_progress'
+          ? { ...v, ended_at: now, outcome: 'partial_advance', summary_notes: closedSummary }
+          : v
+      );
 
       // Desvincular orden en tracker GPS
       try {
@@ -459,11 +586,11 @@ export const useWorkOrderStore = create((set, get) => ({
         status: WORK_ORDER_STATUS.PENDING,
         travel_started_at: null,
         arrived_at: null,
+        visits: nextVisits,
         synced: navigator.onLine,
       });
 
       // Actualizar Zustand store
-      const currentOrder = get().currentOrder;
       if (currentOrder?.id === orderId) {
         set({
           currentOrder: {
@@ -471,6 +598,7 @@ export const useWorkOrderStore = create((set, get) => ({
             status: WORK_ORDER_STATUS.PENDING,
             travel_started_at: null,
             arrived_at: null,
+            visits: nextVisits,
           },
         });
       }
@@ -496,6 +624,13 @@ export const useWorkOrderStore = create((set, get) => ({
         const { data: sessionData } = await supabase.auth.getSession();
         currentUserId = sessionData?.session?.user?.id;
       } catch (e) { }
+
+      const cachedOrder = await db.workOrders.get(orderId);
+      const currentOrder = get().currentOrder;
+      const currentVisits = currentOrder?.id === orderId
+        ? (currentOrder.visits || [])
+        : (cachedOrder?.visits || []);
+      const activeLocalVisit = getActiveVisit({ visits: currentVisits });
 
       if (navigator.onLine) {
         // 1. Cerrar tramo activo como 'blocked'
@@ -534,7 +669,44 @@ export const useWorkOrderStore = create((set, get) => ({
           .eq('id', orderId);
 
         if (error) throw error;
+      } else {
+        if (activeLocalVisit?.id) {
+          await db.pendingSync.add({
+            table: 'work_order_visits',
+            action: 'update',
+            recordId: activeLocalVisit.id,
+            data: {
+              ended_at: now,
+              outcome: 'blocked',
+              reason_code: holdReason,
+              summary_notes: holdNotes,
+            },
+            created_at: now,
+          });
+        }
+        await db.pendingSync.add({
+          table: 'work_orders',
+          action: 'update',
+          recordId: orderId,
+          data: {
+            status: WORK_ORDER_STATUS.ON_HOLD,
+            hold_reason: holdReason,
+            hold_notes: holdNotes,
+            paused_at: now,
+            paused_by: currentUserId || null,
+            travel_started_at: null,
+            arrived_at: null,
+            updated_at: now,
+          },
+          created_at: now,
+        });
       }
+
+      const nextVisits = currentVisits.map((v) =>
+        v.outcome === 'in_progress'
+          ? { ...v, ended_at: now, outcome: 'blocked', reason_code: holdReason, summary_notes: holdNotes }
+          : v
+      );
 
       // Desvincular orden en tracker GPS
       try {
@@ -550,11 +722,11 @@ export const useWorkOrderStore = create((set, get) => ({
         paused_by: currentUserId || null,
         travel_started_at: null,
         arrived_at: null,
+        visits: nextVisits,
         synced: navigator.onLine,
       });
 
       // Actualizar Zustand store
-      const currentOrder = get().currentOrder;
       if (currentOrder?.id === orderId) {
         set({
           currentOrder: {
@@ -566,6 +738,7 @@ export const useWorkOrderStore = create((set, get) => ({
             paused_by: currentUserId || null,
             travel_started_at: null,
             arrived_at: null,
+            visits: nextVisits,
           },
         });
       }
@@ -584,6 +757,13 @@ export const useWorkOrderStore = create((set, get) => ({
   completeWorkOrder: async (orderId) => {
     const now = new Date().toISOString();
     try {
+      const cachedOrder = await db.workOrders.get(orderId);
+      const currentOrder = get().currentOrder;
+      const currentVisits = currentOrder?.id === orderId
+        ? (currentOrder.visits || [])
+        : (cachedOrder?.visits || []);
+      const activeLocalVisit = getActiveVisit({ visits: currentVisits });
+
       if (navigator.onLine) {
         // Cerrar tramo activo como 'completed'
         try {
@@ -608,7 +788,33 @@ export const useWorkOrderStore = create((set, get) => ({
           .eq('id', orderId);
 
         if (error) throw error;
+      } else {
+        if (activeLocalVisit?.id) {
+          await db.pendingSync.add({
+            table: 'work_order_visits',
+            action: 'update',
+            recordId: activeLocalVisit.id,
+            data: {
+              ended_at: now,
+              outcome: 'completed',
+            },
+            created_at: now,
+          });
+        }
+        await db.pendingSync.add({
+          table: 'work_orders',
+          action: 'update',
+          recordId: orderId,
+          data: { status: WORK_ORDER_STATUS.COMPLETED, completed_at: now },
+          created_at: now,
+        });
       }
+
+      const nextVisits = currentVisits.map((v) =>
+        v.outcome === 'in_progress'
+          ? { ...v, ended_at: now, outcome: 'completed' }
+          : v
+      );
 
       // Desvincular orden en tracker GPS
       try {
@@ -618,16 +824,17 @@ export const useWorkOrderStore = create((set, get) => ({
       await db.workOrders.update(orderId, {
         status: WORK_ORDER_STATUS.COMPLETED,
         completed_at: now,
+        visits: nextVisits,
         synced: navigator.onLine,
       });
 
-      const currentOrder = get().currentOrder;
       if (currentOrder?.id === orderId) {
         set({
           currentOrder: {
             ...currentOrder,
             status: WORK_ORDER_STATUS.COMPLETED,
             completed_at: now,
+            visits: nextVisits,
           },
         });
       }
@@ -772,6 +979,8 @@ export const useWorkOrderStore = create((set, get) => ({
               delete sanitized.notes;
               delete sanitized.photo_url;
               delete sanitized.is_survey_only;
+              delete sanitized.visit_id;
+              delete sanitized.created_by;
               const retryRes = await supabase.from(item.table).upsert(sanitized);
               error = retryRes.error;
             }
